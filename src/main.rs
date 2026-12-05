@@ -52,6 +52,8 @@ enum Action {
         #[arg(long)]
         platform: Platform,
     },
+    /// Run a desktop app with editor-independent hot reload.
+    Dev(DevArgs),
     /// Launch a previously built artifact.json without compiling again.
     Launch {
         artifact: PathBuf,
@@ -64,6 +66,29 @@ enum Action {
 enum Machine {
     Local,
     Github,
+}
+#[derive(Args)]
+struct DevArgs {
+    #[arg(long, default_value = "Cargo.toml")]
+    manifest_path: PathBuf,
+    #[arg(long)]
+    package: Option<String>,
+    #[arg(long)]
+    bin: Option<String>,
+    #[arg(long)]
+    example: Option<String>,
+    #[arg(long, value_delimiter = ',')]
+    features: Vec<String>,
+    #[arg(long)]
+    cache_dir: Option<PathBuf>,
+    #[arg(long)]
+    preview: bool,
+    #[arg(long)]
+    no_hot_reload: bool,
+    #[arg(long)]
+    no_watch: bool,
+    #[arg(long)]
+    no_auto_rebuild: bool,
 }
 #[derive(Args)]
 struct BuildArgs {
@@ -194,6 +219,28 @@ fn execute(cli: Cli, cancel: &Cancellation) -> Result<()> {
             engine::run(&artifact, request.device.as_deref(), cancel, |event| {
                 emit(cli.json, event)
             })?;
+        }
+        #[cfg(feature = "dev")]
+        Action::Dev(args) => cranpose_build::dev::run(
+            &cranpose_build::DevRequest {
+                manifest_path: args.manifest_path,
+                package: args.package,
+                bin: args.bin,
+                example: args.example,
+                features: args.features,
+                cache_dir: args.cache_dir,
+                preview: args.preview,
+                no_hot_reload: args.no_hot_reload,
+                no_watch: args.no_watch,
+                no_auto_rebuild: args.no_auto_rebuild,
+                json: cli.json,
+            },
+            cancel,
+        )?,
+        #[cfg(not(feature = "dev"))]
+        Action::Dev(args) => {
+            let _ = args;
+            anyhow::bail!("`cranpose-build dev` needs the `dev` feature");
         }
         Action::InitCi { manifest_path } => {
             let path = github::init(&manifest_path, cancel)?;

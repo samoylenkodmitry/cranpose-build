@@ -1,0 +1,31 @@
+[package]
+name = "cranpose-dev-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+cranpose-plugin-authoring.workspace = true
+cranpose-plugin-cache.workspace = true
+cranpose-plugin-process.workspace = true
+cranpose-plugin-watch.workspace = true
+anyhow = "1"
+ctrlc = { version = "3", features = ["termination"] }
+notify = "8"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+syn = { version = "3", features = ["full", "visit", "visit-mut"] }
+toml_edit = "0.25"
+ureq = "3.4"
+walkdir = "2"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

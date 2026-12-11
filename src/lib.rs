@@ -9,6 +9,7 @@ pub mod platform;
 pub mod process;
 pub mod project;
 pub mod shader_inventory;
+pub mod shader_manifest;
 pub mod tools;
 pub mod web;
 

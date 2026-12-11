@@ -553,6 +553,74 @@ fn write_first_screen_glsl(
     )
 }
 
+fn collect_shader_manifest(
+    project: &Project,
+    request: &Request,
+    plan: &Plan,
+    has_supplied_records: bool,
+    cancel: &Cancellation,
+    mut emit: impl FnMut(Event),
+) -> Result<Option<PathBuf>> {
+    if !crate::shader_manifest::should_collect(project, request, plan) {
+        return Ok(None);
+    }
+    let expected = plan
+        .expected_binary
+        .as_ref()
+        .context("Expected native binary for shader inventory pass")?;
+    let relative = expected
+        .strip_prefix(&project.target_dir)
+        .with_context(|| {
+            format!(
+                "Expected binary {} is outside target dir {}",
+                expected.display(),
+                project.target_dir.display()
+            )
+        })?;
+    let inventory_target = crate::shader_manifest::inventory_target_dir(project);
+    let inventory_args =
+        crate::shader_manifest::rewrite_target_dir_args(&plan.arguments, &inventory_target);
+    let existing_encoded = plan
+        .environment
+        .get("CARGO_ENCODED_RUSTFLAGS")
+        .cloned()
+        .or_else(|| std::env::var("CARGO_ENCODED_RUSTFLAGS").ok());
+    let existing_plain = plan
+        .environment
+        .get("RUSTFLAGS")
+        .cloned()
+        .or_else(|| std::env::var("RUSTFLAGS").ok());
+    let encoded_flags = crate::shader_manifest::encoded_inventory_rustflags(
+        existing_encoded.as_deref(),
+        existing_plain.as_deref(),
+    );
+    let mut command = Command::new(tools::tool(&plan.program)?);
+    command
+        .args(&inventory_args)
+        .current_dir(&plan.directory)
+        .envs(&plan.environment)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CRANPOSE_SHADER_MANIFEST")
+        .env("CARGO_ENCODED_RUSTFLAGS", encoded_flags);
+    tools::apply_environment(&mut command)?;
+    if request.offline {
+        command.env("CARGO_NET_OFFLINE", "true");
+    }
+    emit(Event::Stage {
+        message: format!("Scanning WGSL inventory for {}", request.platform.name()),
+    });
+    process::execute(command, Duration::from_secs(7200), cancel, |text| {
+        emit(Event::Log { text: text.into() })
+    })?;
+    cancel.check()?;
+    let inventory_binary = inventory_target.join(relative);
+    let modules = crate::shader_inventory::extract_from_artifact(&inventory_binary)?;
+    let records = has_supplied_records.then(|| merged_records_path(project, request));
+    let dest = crate::shader_manifest::manifest_path(project, request);
+    crate::shader_manifest::write_manifest(&dest, modules, records)?;
+    Ok(Some(dest))
+}
+
 pub fn build(
     request: &Request,
     cancel: &Cancellation,
@@ -575,11 +643,22 @@ pub fn build(
             return Err(error.into());
         }
     }
+    let manifest_file = collect_shader_manifest(
+        &project,
+        request,
+        &plan,
+        !supplied_records.is_empty(),
+        cancel,
+        &mut emit,
+    )?;
     let mut command = Command::new(tools::tool(&plan.program)?);
     command
         .args(&plan.arguments)
         .current_dir(&plan.directory)
         .envs(&plan.environment);
+    if let Some(manifest) = &manifest_file {
+        command.env("CRANPOSE_SHADER_MANIFEST", manifest);
+    }
     tools::apply_environment(&mut command)?;
     if request.offline {
         command.env("CARGO_NET_OFFLINE", "true");

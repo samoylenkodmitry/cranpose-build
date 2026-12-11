@@ -6,6 +6,8 @@ use std::{path::PathBuf, process::Command};
 pub struct Project {
     pub package: Package,
     pub root: PathBuf,
+    /// Cargo's workspace root, which also contains workspace members.
+    pub workspace_root: PathBuf,
     pub target_dir: PathBuf,
     pub config: Config,
 }
@@ -56,6 +58,7 @@ impl Project {
             .context("Package directory")?
             .as_std_path()
             .to_owned();
+        let workspace_root = metadata.workspace_root.into_std_path_buf();
         let config = Config::read(&root)?;
         let target_dir = request
             .target_dir
@@ -71,6 +74,7 @@ impl Project {
         Ok(Self {
             package,
             root,
+            workspace_root,
             target_dir,
             config,
         })

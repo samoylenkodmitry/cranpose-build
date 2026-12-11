@@ -1,6 +1,6 @@
 [package]
 name = "cranpose-build"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Build, package and run Cranpose apps across desktop and mobile platforms"
@@ -13,11 +13,11 @@ resolver = "3"
 
 # One SDK revision shared by the CLI and the extracted development runner.
 [workspace.dependencies]
-cranpose-plugin-authoring = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
-cranpose-plugin-cache = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
-cranpose-plugin-process = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
-cranpose-plugin-toolchain = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
-cranpose-plugin-watch = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
+cranpose-plugin-authoring = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "d9bd2751af7731529d87377d117e9c2e9c18f1c5", version = "0.10.6" }
+cranpose-plugin-cache = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "d9bd2751af7731529d87377d117e9c2e9c18f1c5", version = "0.10.6" }
+cranpose-plugin-process = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "d9bd2751af7731529d87377d117e9c2e9c18f1c5", version = "0.10.6" }
+cranpose-plugin-toolchain = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "d9bd2751af7731529d87377d117e9c2e9c18f1c5", version = "0.10.6" }
+cranpose-plugin-watch = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "d9bd2751af7731529d87377d117e9c2e9c18f1c5", version = "0.10.6" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -37,8 +37,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-latest, target: x86_64-apple-darwin }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
@@ -59,19 +57,35 @@ jobs:
           name: binary-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
-  cross:
-    name: macOS to Linux cross build
+  # GitHub is short of macOS machines, so one job builds both Apple binaries and
+  # cross-builds with the one that runs there.
+  mac:
+    name: Apple binaries and macOS to Linux cross build
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked -p cranpose-build
-      - run: target/debug/cranpose-build setup --platform linux
-      - run: target/debug/cranpose-build --json build --platform linux --package cranpose-build
+      - run: cargo build --locked --release -p cranpose-build --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: cargo run --locked -p cranpose-build-xtask -- package aarch64-apple-darwin dist/aarch64
+      - run: cargo run --locked -p cranpose-build-xtask -- package x86_64-apple-darwin dist/x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-aarch64-apple-darwin
+          path: dist/aarch64/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-x86_64-apple-darwin
+          path: dist/x86_64/*
+          if-no-files-found: error
+      - run: target/aarch64-apple-darwin/release/cranpose-build setup --platform linux
+      - run: target/aarch64-apple-darwin/release/cranpose-build --json build --platform linux --package cranpose-build
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, native, cross]
+    needs: [test, native, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write

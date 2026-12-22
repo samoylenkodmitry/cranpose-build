@@ -115,19 +115,19 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
 }
 
 /// An app whose web feature brings in a stand-in for Cranpose's
-/// `cranpose-gl-templates`: its `cranpose-first-screen-glsl` writes how many
+/// `cranpose-shader-precompile`: its `cranpose-first-screen-glsl` writes how many
 /// stages it read.
 fn glsl_writer_fixture(root: &Path) -> Result<()> {
     web_fixture(root)?;
     fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname='fixture'\nversion='1.0.0'\nedition='2024'\n\n[lib]\ncrate-type=['cdylib','rlib']\n\n[features]\ndefault=['desktop']\ndesktop=[]\nweb=['dep:cranpose-gl-templates']\nrenderer-wgpu=[]\n\n[dependencies]\ncranpose-gl-templates={path='gl templates',optional=true}\n",
+        "[package]\nname='fixture'\nversion='1.0.0'\nedition='2024'\n\n[lib]\ncrate-type=['cdylib','rlib']\n\n[features]\ndefault=['desktop']\ndesktop=[]\nweb=['dep:cranpose-shader-precompile']\nrenderer-wgpu=[]\n\n[dependencies]\ncranpose-shader-precompile={path='shader precompile',optional=true}\n",
     )?;
-    let templates = root.join("gl templates");
+    let templates = root.join("shader precompile");
     fs::create_dir_all(templates.join("src/bin"))?;
     fs::write(
         templates.join("Cargo.toml"),
-        "[package]\nname='cranpose-gl-templates'\nversion='1.0.0'\nedition='2024'\n",
+        "[package]\nname='cranpose-shader-precompile'\nversion='1.0.0'\nedition='2024'\n",
     )?;
     fs::write(templates.join("src/lib.rs"), "")?;
     fs::write(
@@ -175,5 +175,27 @@ fn the_glsl_writer_is_the_one_the_web_build_resolves() -> Result<()> {
         web::GlslWriter::find(&manifest, &["--offline".into()], &cancel)?.is_none(),
         "the desktop build resolves no writer"
     );
+    Ok(())
+}
+
+#[test]
+fn a_page_with_its_glsl_file_fetches_it_ahead_of_the_module() -> Result<()> {
+    let root = tempfile::Builder::new().prefix("cranpose pkg ").tempdir()?;
+    let snippets = root.path().join("snippets/cranpose-0123");
+    fs::create_dir_all(&snippets)?;
+    let script = snippets.join("inline0.js");
+    let other = snippets.join("inline1.js");
+    fs::write(
+        &script,
+        "let __cranposeFirstScreenGlsl = false;\nlet file;\n",
+    )?;
+    fs::write(&other, "let file;\n")?;
+    web::fetch_first_screen_glsl_ahead(root.path())?;
+    assert_eq!(
+        fs::read_to_string(&script)?,
+        "let __cranposeFirstScreenGlsl = true;\nlet file;\n"
+    );
+    assert_eq!(fs::read_to_string(&other)?, "let file;\n");
+    web::fetch_first_screen_glsl_ahead(&root.path().join("a page without scripts"))?;
     Ok(())
 }

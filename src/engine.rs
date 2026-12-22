@@ -522,7 +522,8 @@ fn embed_first_screen(
 
 /// Writes `pkg/first_screen_glsl.txt` from the stage list `stages` with the
 /// writer of the app's Cranpose version, which builds into the target
-/// directory's `cranpose-web/glsl-writer`.
+/// directory's `cranpose-web/glsl-writer`, and makes the page fetch it as it
+/// loads.
 fn write_first_screen_glsl(
     project: &Project,
     plan: &Plan,
@@ -550,7 +551,8 @@ fn write_first_screen_glsl(
         &project.target_dir.join("cranpose-web").join("glsl-writer"),
         cancel,
         |text| emit(Event::Log { text: text.into() }),
-    )
+    )?;
+    crate::web::fetch_first_screen_glsl_ahead(pkg)
 }
 
 fn collect_shader_manifest(

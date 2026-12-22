@@ -300,10 +300,43 @@ pub fn record_first_screen(
     })
 }
 
+/// Makes the page in `pkg` fetch its `first_screen_glsl.txt` as it loads: the
+/// scripts under `snippets/` that Cranpose's web build writes hold the switch.
+/// Without it the page's module fetches the file once it runs, which is too
+/// late to link the first screen's programs while the module loads. A script
+/// without the switch stays as it is.
+pub fn fetch_first_screen_glsl_ahead(pkg: &Path) -> Result<()> {
+    const OFF: &str = "let __cranposeFirstScreenGlsl = false;";
+    const ON: &str = "let __cranposeFirstScreenGlsl = true;";
+    let snippets = pkg.join("snippets");
+    if !snippets.is_dir() {
+        return Ok(());
+    }
+    for package in fs::read_dir(snippets)? {
+        let package = package?.path();
+        if !package.is_dir() {
+            continue;
+        }
+        for script in fs::read_dir(package)? {
+            let script = script?.path();
+            if script
+                .extension()
+                .is_some_and(|extension| extension == "js")
+            {
+                let text = fs::read_to_string(&script)?;
+                if text.contains(OFF) {
+                    fs::write(&script, text.replace(OFF, ON))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The program that writes the exact GLSL of a page's first screen's WebGL
-/// stages: `cranpose-first-screen-glsl` of the `cranpose-gl-templates`
-/// package the app's web build resolves. Its shaders are the page's own, so
-/// the page takes the file it writes.
+/// stages: `cranpose-first-screen-glsl` of the Cranpose package that has it
+/// among the packages the app's web build resolves. Its shaders are the
+/// page's own, so the page takes the file it writes.
 #[derive(Debug)]
 pub struct GlslWriter {
     manifest: PathBuf,
@@ -311,7 +344,6 @@ pub struct GlslWriter {
 }
 
 impl GlslWriter {
-    const PACKAGE: &str = "cranpose-gl-templates";
     const PROGRAM: &str = "cranpose-first-screen-glsl";
 
     /// The writer of the Cranpose version that `cargo metadata` resolves for
@@ -333,11 +365,10 @@ impl GlslWriter {
             .packages
             .iter()
             .find(|package| {
-                package.name.as_str() == Self::PACKAGE
-                    && package
-                        .targets
-                        .iter()
-                        .any(|target| target.is_bin() && target.name == Self::PROGRAM)
+                package
+                    .targets
+                    .iter()
+                    .any(|target| target.is_bin() && target.name == Self::PROGRAM)
             })
             .map(|package| Self {
                 manifest: package.manifest_path.clone().into_std_path_buf(),

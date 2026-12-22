@@ -5,6 +5,7 @@ pub mod dev;
 pub mod download;
 pub mod engine;
 pub mod github;
+pub mod page_scripts;
 pub mod platform;
 pub mod process;
 pub mod project;

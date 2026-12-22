@@ -199,6 +199,8 @@ build takes that program from the `cranpose-gl-templates` package of the app's
 own web build, so its shaders are the page's. The program builds once into
 `<target-dir>/cranpose-web/glsl-writer`. A page on WebGL fetches the file as it
 loads and compiles each program of its first screen from that GLSL.
+A release build also puts the scripts under `pkg/snippets/` into the page's
+module, so the browser asks for the WebAssembly one round trip sooner.
 `doctor --platform web` reports whether Chrome was found; `CHROME` names its
 executable. Without Chrome the build keeps the first module, and the page builds
 its first screen's pipelines in its first frame.

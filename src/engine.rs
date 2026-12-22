@@ -680,6 +680,8 @@ pub fn build(
             &mut emit,
         )?;
         cancel.check()?;
+        let pkg = plan.expected_binary.as_ref().context("Expected pkg")?;
+        crate::page_scripts::into_module(pkg)?;
     }
     emit(Event::Stage {
         message: "Packaging application".into(),

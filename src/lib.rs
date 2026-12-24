@@ -5,6 +5,7 @@ pub mod dev;
 pub mod download;
 pub mod engine;
 pub mod first_screen_code;
+pub mod function_order;
 pub mod github;
 pub mod page_scripts;
 pub mod platform;

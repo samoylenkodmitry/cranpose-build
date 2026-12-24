@@ -1,6 +1,7 @@
 use anyhow::Result;
 use cranpose_build::{
-    Cancellation, Platform, Request, engine, first_screen_code::MarkedModule, web,
+    Cancellation, Platform, Request, engine, first_screen_code::MarkedModule,
+    function_order::put_alike_together, web,
 };
 use std::{fs, path::Path};
 
@@ -236,6 +237,50 @@ fn a_branch_that_no_first_screen_runs_leaves_its_function() -> Result<()> {
     let told = module.move_unrun_branches(&work.code)?;
     assert!(told.starts_with("Moved 1 branches"), "{told}");
     assert_ne!(fs::read(pkg.join("page_bg.wasm"))?, wasm);
+    Ok(())
+}
+
+#[test]
+fn far_copies_of_a_function_stand_together() -> Result<()> {
+    // Sixteen functions of 6 KB and a copy of each after the last one.
+    let function = |place: u32| {
+        let mut constant = place % 16 + 1;
+        let steps: String = (0..700)
+            .map(|_| {
+                constant = constant.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                format!("(i32.const {constant}) i32.add ")
+            })
+            .collect();
+        format!("(func (export \"f{place}\") (param i32) (result i32) local.get 0 {steps})")
+    };
+    let functions: String = (0..32).map(function).collect();
+    let pkg = tempfile::tempdir()?;
+    let module = pkg.path().join("page_bg.wasm");
+    fs::write(&module, wat::parse_str(format!("(module {functions})"))?)?;
+    let near = |wasm: &[u8]| {
+        let mut seen = std::collections::HashMap::new();
+        wasm.windows(12)
+            .enumerate()
+            .filter(|&(at, text)| {
+                seen.insert(text.to_vec(), at)
+                    .is_some_and(|before| at - before < 32 * 1024)
+            })
+            .count()
+    };
+    let before = near(&fs::read(&module)?);
+    let told = put_alike_together(pkg.path())?;
+    assert!(told.starts_with("Put functions"), "{told}");
+    let after = near(&fs::read(&module)?);
+    assert!(
+        after > before + 40_000,
+        "{before} -> {after} bytes with a near copy"
+    );
+
+    let lines = wat::parse_str("(module (func) (@custom \".debug_line\" \"offsets\"))")?;
+    fs::write(&module, &lines)?;
+    let told = put_alike_together(pkg.path())?;
+    assert!(told.starts_with("The module stays as it is"), "{told}");
+    assert_eq!(fs::read(&module)?, lines);
     Ok(())
 }
 

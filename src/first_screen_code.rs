@@ -60,6 +60,22 @@ impl RunCode {
     }
 }
 
+/// The one module in a page's directory `pkg`.
+pub(crate) fn module_of(pkg: &Path) -> Result<PathBuf> {
+    let mut modules = Vec::new();
+    for entry in fs::read_dir(pkg)? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "wasm")
+        {
+            modules.push(path);
+        }
+    }
+    ensure!(modules.len() == 1, "pkg/ holds {} modules", modules.len());
+    Ok(modules.remove(0))
+}
+
 /// The module of the page in a `pkg/` directory, with a copy in a recording
 /// site that marks the code that runs.
 #[derive(Debug)]
@@ -72,18 +88,7 @@ impl MarkedModule {
     /// Puts the copy that marks its code in the place of the module of `pkg` in
     /// `site_pkg`, a copy of `pkg` for headless Chrome to open.
     pub fn place(pkg: &Path, site_pkg: &Path) -> Result<Self> {
-        let mut modules = Vec::new();
-        for entry in fs::read_dir(pkg)? {
-            let path = entry?.path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "wasm")
-            {
-                modules.push(path);
-            }
-        }
-        ensure!(modules.len() == 1, "pkg/ holds {} modules", modules.len());
-        let module = modules.remove(0);
+        let module = module_of(pkg)?;
         let wasm = fs::read(&module)?;
         let name = module.file_name().context("Module name")?;
         fs::write(site_pkg.join(name), mark_blocks(&wasm)?)?;

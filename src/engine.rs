@@ -741,6 +741,11 @@ pub fn build(
         cancel.check()?;
         let pkg = plan.expected_binary.as_ref().context("Expected pkg")?;
         crate::page_scripts::into_module(pkg)?;
+        emit(Event::Stage {
+            message: "Putting functions that are alike together".into(),
+        });
+        let text = crate::function_order::put_alike_together(pkg)?;
+        emit(Event::Log { text });
     }
     emit(Event::Stage {
         message: "Packaging application".into(),

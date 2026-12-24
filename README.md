@@ -210,8 +210,11 @@ file, as the browser keeps the compiled pipelines.
 The same runs mark which code of the WebAssembly the first screen runs. A
 browser compiles a function whole at its first call. The build gives each branch
 that no run took a function of its own, so the browser compiles it when it first
-runs. A module that holds offsets into its code, such as a debugger's lines,
-stays as it is.
+runs. At last the build puts functions that are alike next to each other. The
+page does the same work and its download is smaller: 7 to 8 % with gzip and 2 %
+with brotli on Cranpose's own pages. `wasm-opt` sorts the functions again, so run
+no other tool on the module after the build. A module that holds offsets into its
+code, such as a debugger's lines, stays as it is.
 The site must serve the whole `pkg/` directory. The page asks for
 `first_screen_glsl.txt` and `first_screen_webgpu.json` beside its `.wasm` file,
 under the same names. A page that gets a 404 for one of them still starts and

@@ -199,6 +199,17 @@ build takes that program from the Cranpose packages of the app's own web build,
 so its shaders are the page's. The program builds once into
 `<target-dir>/cranpose-web/glsl-writer`. A page on WebGL fetches the file as it
 loads and compiles each program of its first screen from that GLSL.
+Where the page drew on WebGPU, the build opens it once more at each viewport and
+writes `pkg/first_screen_webgpu.json`: the shaders, the layouts and the pipelines
+that its first screen creates on the device. The recorder is a file of the app's
+own Cranpose version. A version without it gets no such file. At a visitor's
+first start of a build, the page fetches the file as it loads and creates those
+pipelines while the browser still reads the WebAssembly. A later start reads no
+file, as the browser keeps the compiled pipelines.
+The site must serve the whole `pkg/` directory. The page asks for
+`first_screen_glsl.txt` and `first_screen_webgpu.json` beside its `.wasm` file,
+under the same names. A page that gets a 404 for one of them still starts and
+compiles that part later.
 A release build also puts the scripts under `pkg/snippets/` into the page's
 module, so the browser asks for the WebAssembly one round trip sooner.
 `doctor --platform web` reports whether Chrome was found; `CHROME` names its

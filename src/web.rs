@@ -4,10 +4,12 @@
 //! page then builds those pipelines as it starts, so the browser compiles them
 //! while the page composes its first screen. Beside its wasm the page then
 //! fetches the exact GLSL of those WebGL stages (`first_screen_glsl.txt`),
-//! which [`GlslWriter`] writes.
+//! which [`GlslWriter`] writes. On WebGPU it fetches what its first screen
+//! creates on the device ([`WebGpuRecorder`]).
 use crate::{Cancellation, process, tools};
 use anyhow::{Context, Result, bail, ensure};
-use cargo_metadata::Metadata;
+use cargo_metadata::{Metadata, Package};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -243,6 +245,8 @@ pub struct FirstScreen {
     pub pipelines: Vec<u8>,
     /// The WebGL stages the runs built their pipelines with, a line each.
     pub stages: BTreeSet<String>,
+    /// Whether a page that picked its backend itself drew on WebGPU.
+    pub webgpu: bool,
 }
 
 impl FirstScreen {
@@ -274,11 +278,14 @@ pub fn record_first_screen(
     let gl = format!("{own}?backend=gl");
     let mut sets: Vec<Vec<u8>> = Vec::new();
     let mut stages = BTreeSet::new();
+    let mut webgpu = false;
     for viewport in &VIEWPORTS {
         for (url, backend) in [(gl.as_str(), "WebGL"), (own.as_str(), "its own backend")] {
             cancel.check()?;
             let mut browser = Browser::launch(&chrome, viewport)?;
-            let (set, listed) = browser.record(url, viewport, cancel)?;
+            browser.open(url, viewport, "", cancel)?;
+            let (set, listed) = browser.first_screen()?;
+            webgpu |= listed.is_empty() && !set.is_empty();
             let recorded = sets.contains(&set);
             log(&format!(
                 "First screen at {}x{} on {backend}: {} bytes of pipeline records{}, {} WebGL stages",
@@ -297,7 +304,97 @@ pub fn record_first_screen(
     Ok(FirstScreen {
         pipelines: sets.concat(),
         stages,
+        webgpu,
     })
+}
+
+/// The script that records what a page's first screen creates on its WebGPU
+/// device. The app's own Cranpose version holds it, beside the snippet that
+/// reads what it records. The page then creates those objects before its wasm
+/// runs.
+#[derive(Debug)]
+pub struct WebGpuRecorder {
+    script: String,
+}
+
+impl WebGpuRecorder {
+    const FILE: &str = "src/web/record_first_screen_webgpu.js";
+    const NAME: &str = "globalThis.__cranposeFirstScreenRecorder";
+
+    /// The recorder of the Cranpose version that the app's web build resolves
+    /// ([`GlslWriter::find`]). `None` when that version has no recorder.
+    pub fn find(
+        manifest: &Path,
+        cargo_args: &[String],
+        cancel: &Cancellation,
+    ) -> Result<Option<Self>> {
+        let script = web_packages(manifest, cargo_args, cancel)?
+            .into_iter()
+            .filter(|package| package.name.as_str() == "cranpose")
+            .filter_map(|package| Some(package.manifest_path.parent()?.join(Self::FILE)))
+            .find(|script| script.is_file());
+        script
+            .map(|script| {
+                Ok(Self {
+                    script: fs::read_to_string(&script)
+                        .with_context(|| format!("Read {script}"))?,
+                })
+            })
+            .transpose()
+    }
+
+    /// Opens `page` of the site in `root` at each viewport and returns what
+    /// its first screens created on WebGPU. The page is a build that holds its
+    /// first screen's pipelines. `None` when no page drew on WebGPU.
+    pub fn record(
+        &self,
+        root: &Path,
+        page: &str,
+        cancel: &Cancellation,
+    ) -> Result<Option<WebGpuScreens>> {
+        let chrome = find_chrome().context("Chrome or Chromium is missing")?;
+        let site = Site::serve(root)?;
+        // A page finds an object by the JSON text of its description, so the
+        // records stay the text that the page wrote, with its order of keys.
+        let mut records: Vec<String> = Vec::new();
+        let mut screens = None;
+        for viewport in &VIEWPORTS {
+            cancel.check()?;
+            let mut browser = Browser::launch(&chrome, viewport)?;
+            browser.open(&site.url(page), viewport, &self.script, cancel)?;
+            let record = browser.json(&format!("{}.recorded()", Self::NAME))?;
+            if record == "null" {
+                continue;
+            }
+            records.push(record);
+            let joined =
+                browser.json(&format!("{}.joined([{}])", Self::NAME, records.join(",")))?;
+            screens = Some(serde_json::from_str(&joined)?);
+        }
+        Ok(screens)
+    }
+}
+
+/// What a page's first screens create on WebGPU, as its [`WebGpuRecorder`]
+/// joins them: the file that the page fetches beside its wasm, and the line of
+/// its script that says so.
+#[derive(Debug, Deserialize)]
+pub struct WebGpuScreens {
+    file: String,
+    text: String,
+    marker: String,
+    replacement: String,
+}
+
+impl WebGpuScreens {
+    /// Writes the file into `pkg` and has the page's script fetch it. Returns
+    /// the file's name.
+    pub fn embed(&self, pkg: &Path) -> Result<&str> {
+        let scripts = replace_in_snippets(pkg, &self.marker, &self.replacement)?;
+        ensure!(scripts > 0, "No script of the page reads {}", self.file);
+        fs::write(pkg.join(&self.file), &self.text)?;
+        Ok(&self.file)
+    }
 }
 
 /// Makes the page in `pkg` fetch its `first_screen_glsl.txt` as it loads: the
@@ -306,12 +403,22 @@ pub fn record_first_screen(
 /// late to link the first screen's programs while the module loads. A script
 /// without the switch stays as it is.
 pub fn fetch_first_screen_glsl_ahead(pkg: &Path) -> Result<()> {
-    const OFF: &str = "let __cranposeFirstScreenGlsl = false;";
-    const ON: &str = "let __cranposeFirstScreenGlsl = true;";
+    replace_in_snippets(
+        pkg,
+        "let __cranposeFirstScreenGlsl = false;",
+        "let __cranposeFirstScreenGlsl = true;",
+    )?;
+    Ok(())
+}
+
+/// Puts `new` in the place of `old` in the scripts under `snippets/` of `pkg`
+/// and returns how many scripts held it.
+fn replace_in_snippets(pkg: &Path, old: &str, new: &str) -> Result<usize> {
     let snippets = pkg.join("snippets");
     if !snippets.is_dir() {
-        return Ok(());
+        return Ok(0);
     }
+    let mut count = 0;
     for package in fs::read_dir(snippets)? {
         let package = package?.path();
         if !package.is_dir() {
@@ -324,13 +431,31 @@ pub fn fetch_first_screen_glsl_ahead(pkg: &Path) -> Result<()> {
                 .is_some_and(|extension| extension == "js")
             {
                 let text = fs::read_to_string(&script)?;
-                if text.contains(OFF) {
-                    fs::write(&script, text.replace(OFF, ON))?;
+                if text.contains(old) {
+                    fs::write(&script, text.replace(old, new))?;
+                    count += 1;
                 }
             }
         }
     }
-    Ok(())
+    Ok(count)
+}
+
+/// The packages that `cargo metadata` resolves for the app at `manifest` with
+/// `cargo_args`, the Cargo arguments of its web build.
+fn web_packages(
+    manifest: &Path,
+    cargo_args: &[String],
+    cancel: &Cancellation,
+) -> Result<Vec<Package>> {
+    let mut command = Command::new(tools::tool("cargo")?);
+    command
+        .args(["metadata", "--format-version", "1", "--manifest-path"])
+        .arg(manifest)
+        .args(cargo_args);
+    tools::apply_environment(&mut command)?;
+    let metadata: Metadata = serde_json::from_str(&process::capture(command, cancel)?)?;
+    Ok(metadata.packages)
 }
 
 /// The program that writes the exact GLSL of a page's first screen's WebGL
@@ -354,15 +479,7 @@ impl GlslWriter {
         cargo_args: &[String],
         cancel: &Cancellation,
     ) -> Result<Option<Self>> {
-        let mut command = Command::new(tools::tool("cargo")?);
-        command
-            .args(["metadata", "--format-version", "1", "--manifest-path"])
-            .arg(manifest)
-            .args(cargo_args);
-        tools::apply_environment(&mut command)?;
-        let metadata: Metadata = serde_json::from_str(&process::capture(command, cancel)?)?;
-        Ok(metadata
-            .packages
+        Ok(web_packages(manifest, cargo_args, cancel)?
             .iter()
             .find(|package| {
                 package
@@ -477,10 +594,11 @@ impl Browser {
         }
     }
 
+    /// The value of `expression`, or the one its promise gives.
     fn evaluate(&mut self, expression: &str) -> Result<Value> {
         let result = self.call(
             "Runtime.evaluate",
-            json!({ "expression": expression, "returnByValue": true }),
+            json!({ "expression": expression, "returnByValue": true, "awaitPromise": true }),
         )?;
         ensure!(
             result.get("exceptionDetails").is_none(),
@@ -490,14 +608,21 @@ impl Browser {
         Ok(result["result"]["value"].clone())
     }
 
-    /// The pipelines of the page's first screen and the WebGL stages it built
-    /// them with.
-    fn record(
+    /// The JSON text of what the promise `expression` gives.
+    fn json(&mut self, expression: &str) -> Result<String> {
+        let text = self.evaluate(&format!("{expression}.then(JSON.stringify)"))?;
+        Ok(text.as_str().context("The page gave no JSON")?.to_owned())
+    }
+
+    /// Opens `url` in a recording run, with `script` in the page before its
+    /// own scripts, and waits until the page left its first screen.
+    fn open(
         &mut self,
         url: &str,
         viewport: &Viewport,
+        script: &str,
         cancel: &Cancellation,
-    ) -> Result<(Vec<u8>, Vec<String>)> {
+    ) -> Result<()> {
         self.call(
             "Emulation.setDeviceMetricsOverride",
             json!({
@@ -515,7 +640,7 @@ impl Browser {
         }
         self.call(
             "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": "globalThis.__cranposeRecordFirstScreen = true;" }),
+            json!({ "source": format!("globalThis.__cranposeRecordFirstScreen = true;\n{script}") }),
         )?;
         self.call("Page.navigate", json!({ "url": url }))?;
         let started = Instant::now();
@@ -530,6 +655,12 @@ impl Browser {
             );
             thread::sleep(Duration::from_millis(100));
         }
+        Ok(())
+    }
+
+    /// The pipelines of the open page's first screen and the WebGL stages it
+    /// built them with.
+    fn first_screen(&mut self) -> Result<(Vec<u8>, Vec<String>)> {
         let bytes = self.evaluate("Array.from(globalThis.__cranposeFirstScreenPipelines)")?;
         let pipelines = bytes
             .as_array()

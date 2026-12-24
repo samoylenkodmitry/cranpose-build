@@ -32,6 +32,7 @@ dev = ["dep:cranpose-dev-runner"]
 
 [dependencies]
 anyhow = "1"
+cranpose-first-screen-code = "0.32"
 clap = { version = "4", features = ["derive"] }
 cargo_metadata = "0.23"
 serde = { version = "1", features = ["derive"] }
@@ -48,6 +49,9 @@ cranpose-plugin-toolchain.workspace = true
 cranpose-dev-runner = { path = "dev-runner", optional = true }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 object = { version = "0.41.1", default-features = false, features = ["read_core", "elf", "macho", "pe", "wasm"] }
+
+[dev-dependencies]
+wat = { version = "~1.259.0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -6,7 +6,7 @@
 //! fetches the exact GLSL of those WebGL stages (`first_screen_glsl.txt`),
 //! which [`GlslWriter`] writes. On WebGPU it fetches what its first screen
 //! creates on the device ([`WebGpuRecorder`]).
-use crate::{Cancellation, process, tools};
+use crate::{Cancellation, first_screen_code::RunCode, process, tools};
 use anyhow::{Context, Result, bail, ensure};
 use cargo_metadata::{Metadata, Package};
 use serde::Deserialize;
@@ -245,8 +245,6 @@ pub struct FirstScreen {
     pub pipelines: Vec<u8>,
     /// The WebGL stages the runs built their pipelines with, a line each.
     pub stages: BTreeSet<String>,
-    /// Whether a page that picked its backend itself drew on WebGPU.
-    pub webgpu: bool,
 }
 
 impl FirstScreen {
@@ -278,14 +276,12 @@ pub fn record_first_screen(
     let gl = format!("{own}?backend=gl");
     let mut sets: Vec<Vec<u8>> = Vec::new();
     let mut stages = BTreeSet::new();
-    let mut webgpu = false;
     for viewport in &VIEWPORTS {
         for (url, backend) in [(gl.as_str(), "WebGL"), (own.as_str(), "its own backend")] {
             cancel.check()?;
             let mut browser = Browser::launch(&chrome, viewport)?;
             browser.open(url, viewport, "", cancel)?;
             let (set, listed) = browser.first_screen()?;
-            webgpu |= listed.is_empty() && !set.is_empty();
             let recorded = sets.contains(&set);
             log(&format!(
                 "First screen at {}x{} on {backend}: {} bytes of pipeline records{}, {} WebGL stages",
@@ -304,7 +300,6 @@ pub fn record_first_screen(
     Ok(FirstScreen {
         pipelines: sets.concat(),
         stages,
-        webgpu,
     })
 }
 
@@ -343,36 +338,77 @@ impl WebGpuRecorder {
             .transpose()
     }
 
-    /// Opens `page` of the site in `root` at each viewport and returns what
-    /// its first screens created on WebGPU. The page is a build that holds its
-    /// first screen's pipelines. `None` when no page drew on WebGPU.
-    pub fn record(
+    /// Adds what the open page created on WebGPU to `records` and returns them
+    /// joined. `None` when the page drew on WebGL.
+    fn read(
         &self,
-        root: &Path,
-        page: &str,
-        cancel: &Cancellation,
+        browser: &mut Browser,
+        records: &mut Vec<String>,
     ) -> Result<Option<WebGpuScreens>> {
-        let chrome = find_chrome().context("Chrome or Chromium is missing")?;
-        let site = Site::serve(root)?;
-        // A page finds an object by the JSON text of its description, so the
-        // records stay the text that the page wrote, with its order of keys.
-        let mut records: Vec<String> = Vec::new();
-        let mut screens = None;
-        for viewport in &VIEWPORTS {
+        let record = browser.json(&format!("{}.recorded()", Self::NAME))?;
+        if record == "null" {
+            return Ok(None);
+        }
+        records.push(record);
+        let joined = browser.json(&format!("{}.joined([{}])", Self::NAME, records.join(",")))?;
+        Ok(Some(serde_json::from_str(&joined)?))
+    }
+}
+
+/// What the first screens of a finished page did, as its recording runs left
+/// it.
+#[derive(Debug, Default)]
+pub struct FirstScreenWork {
+    /// What they created on WebGPU. `None` when no page drew there.
+    pub webgpu: Option<WebGpuScreens>,
+    /// The code of the page's module that they ran.
+    pub code: RunCode,
+}
+
+/// How long a recording run goes on after its first screen: the frames that
+/// follow share the first second of a page.
+const AFTER_FIRST_SCREEN: Duration = Duration::from_millis(1500);
+
+/// Opens `page` of the site in `root` as [`record_first_screen`] does, and
+/// returns what its first screens did. The page is a build that holds its first
+/// screen's pipelines, with a [`MarkedModule`] in the place of its module.
+///
+/// [`MarkedModule`]: crate::first_screen_code::MarkedModule
+pub fn record_first_screen_work(
+    root: &Path,
+    page: &str,
+    recorder: Option<&WebGpuRecorder>,
+    cancel: &Cancellation,
+) -> Result<FirstScreenWork> {
+    let chrome = find_chrome().context("Chrome or Chromium is missing")?;
+    let site = Site::serve(root)?;
+    let own = site.url(page);
+    let script = format!(
+        "{}\n{}",
+        RunCode::keeper(),
+        recorder.map_or("", |recorder| &recorder.script)
+    );
+    // A page finds an object by the JSON text of its description, so the
+    // records stay the text that the page wrote, with its order of keys.
+    let mut records = Vec::new();
+    let mut work = FirstScreenWork::default();
+    for viewport in &VIEWPORTS {
+        for url in [&format!("{own}?backend=gl"), &own] {
             cancel.check()?;
             let mut browser = Browser::launch(&chrome, viewport)?;
-            browser.open(&site.url(page), viewport, &self.script, cancel)?;
-            let record = browser.json(&format!("{}.recorded()", Self::NAME))?;
-            if record == "null" {
-                continue;
+            browser.open(url, viewport, &script, cancel)?;
+            thread::sleep(AFTER_FIRST_SCREEN);
+            if let Some(recorder) = recorder
+                && let Some(screens) = recorder.read(&mut browser, &mut records)?
+            {
+                work.webgpu = Some(screens);
             }
-            records.push(record);
-            let joined =
-                browser.json(&format!("{}.joined([{}])", Self::NAME, records.join(",")))?;
-            screens = Some(serde_json::from_str(&joined)?);
+            let marks = browser.evaluate(&RunCode::reader())?;
+            work.code
+                .add(marks.as_str().context("The page's marks are not text")?)?;
         }
-        Ok(screens)
     }
+    Ok(work)
 }
 
 /// What a page's first screens create on WebGPU, as its [`WebGpuRecorder`]

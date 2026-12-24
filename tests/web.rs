@@ -1,5 +1,7 @@
 use anyhow::Result;
-use cranpose_build::{Cancellation, Platform, Request, engine, web};
+use cranpose_build::{
+    Cancellation, Platform, Request, engine, first_screen_code::MarkedModule, web,
+};
 use std::{fs, path::Path};
 
 fn web_fixture(root: &Path) -> Result<()> {
@@ -171,10 +173,11 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     };
     fs::write(
         site.join("index.html"),
-        page("globalThis.made = { z: 1.50, a: innerWidth };"),
+        page("if (!location.search) globalThis.made = { z: 1.50, a: innerWidth };"),
     )?;
-    let screens = recorder
-        .record(&site, "index.html", &cancel)?
+    let record = || web::record_first_screen_work(&site, "index.html", Some(&recorder), &cancel);
+    let screens = record()?
+        .webgpu
         .expect("the pages left their first screens");
     let pkg = site.join("pkg");
     assert_eq!(screens.embed(&pkg)?, "first_screen_webgpu.json");
@@ -189,10 +192,50 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
         "a page without the line reads no file"
     );
     fs::write(site.join("index.html"), page(""))?;
-    assert!(
-        recorder.record(&site, "index.html", &cancel)?.is_none(),
-        "a page that drew on WebGL"
-    );
+    assert!(record()?.webgpu.is_none(), "a page that drew on WebGL");
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_no_first_screen_runs_leaves_its_function() -> Result<()> {
+    if web::find_chrome().is_none() {
+        eprintln!("skipped: no Chrome or Chromium");
+        return Ok(());
+    }
+    let root = tempfile::Builder::new()
+        .prefix("cranpose code ")
+        .tempdir()?;
+    // One branch for the phone, one for the desktop and one that no first
+    // screen runs, each with enough code to be worth a move.
+    let code = "(local.set $x (i32.add (i32.mul (local.get $x) (i32.const 1103515245)) (i32.const 123456789)))".repeat(6);
+    let branch = |screen: u32| {
+        format!("(if (i32.eq (local.get $screen) (i32.const {screen})) (then {code}))")
+    };
+    let wasm = wat::parse_str(format!(
+        "(module (func (export \"draw\") (param $screen i32) (result i32) (local $x i32) {} {} {} (local.get $x)))",
+        branch(0),
+        branch(1),
+        branch(2)
+    ))?;
+    let pkg = root.path().join("built/pkg");
+    let site = root.path().join("the site");
+    fs::create_dir_all(&pkg)?;
+    fs::create_dir_all(site.join("pkg"))?;
+    fs::write(pkg.join("page_bg.wasm"), &wasm)?;
+    fs::write(
+        site.join("index.html"),
+        "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><script type=\"module\">\
+         const { instance } = await WebAssembly.instantiateStreaming(fetch('pkg/page_bg.wasm'));\
+         instance.exports.draw(innerWidth > 800 ? 1 : 0);\
+         globalThis.__cranposeFirstScreenPipelines = new Uint8Array([5]);\
+         </script>",
+    )?;
+    let module = MarkedModule::place(&pkg, &site.join("pkg"))?;
+    let cancel = Cancellation::default();
+    let work = web::record_first_screen_work(&site, "index.html", None, &cancel)?;
+    let told = module.move_unrun_branches(&work.code)?;
+    assert!(told.starts_with("Moved 1 branches"), "{told}");
+    assert_ne!(fs::read(pkg.join("page_bg.wasm"))?, wasm);
     Ok(())
 }
 

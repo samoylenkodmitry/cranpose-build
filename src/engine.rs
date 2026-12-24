@@ -1,4 +1,7 @@
-use crate::{Cancellation, Host, Platform, Request, process, project::Project, tools};
+use crate::{
+    Cancellation, Host, Platform, Request, first_screen_code::MarkedModule, process,
+    project::Project, tools, web::record_first_screen_work,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -523,21 +526,16 @@ fn embed_first_screen(
             });
         }
     }
-    if first_screen.webgpu {
-        emit(Event::Stage {
-            message: "Recording what the first screen creates on WebGPU".into(),
+    emit(Event::Stage {
+        message: "Recording what the first screen runs and creates".into(),
+    });
+    if let Err(error) = write_first_screen_work(project, plan, cancel, emit) {
+        cancel.check()?;
+        emit(Event::Log {
+            text: format!(
+                "What the first screen runs was not recorded ({error:#}); the page starts WebGPU with its module and compiles the module as it is."
+            ),
         });
-        let text = match write_first_screen_webgpu(project, plan, cancel) {
-            Ok(Some(file)) => format!("Wrote pkg/{file}"),
-            Ok(None) => "The app's Cranpose has no recorder for WebGPU; the page starts WebGPU with its module.".into(),
-            Err(error) => {
-                cancel.check()?;
-                format!(
-                    "The first screen on WebGPU was not recorded ({error:#}); the page starts WebGPU with its module."
-                )
-            }
-        };
-        emit(Event::Log { text });
     }
     Ok(())
 }
@@ -554,27 +552,36 @@ fn web_cargo_args(plan: &Plan) -> Vec<String> {
 
 /// Writes what the page's first screen creates on WebGPU into `pkg/`, with the
 /// recorder of the app's Cranpose version, and makes the page fetch it as it
-/// loads. Returns the name of the file, or `None` when that version has no
-/// recorder.
-fn write_first_screen_webgpu(
+/// loads. Gives each branch of the module that the first screen does not run a
+/// function of its own.
+fn write_first_screen_work(
     project: &Project,
     plan: &Plan,
     cancel: &Cancellation,
-) -> Result<Option<String>> {
+    emit: &mut impl FnMut(Event),
+) -> Result<()> {
     let pkg = plan.expected_binary.as_ref().context("Expected pkg")?;
-    let Some(recorder) = crate::web::WebGpuRecorder::find(
+    let recorder = crate::web::WebGpuRecorder::find(
         project.package.manifest_path.as_std_path(),
         &web_cargo_args(plan),
         cancel,
-    )?
-    else {
-        return Ok(None);
-    };
+    )?;
     let (site, page) = recording_site(project, pkg)?;
-    let screens = recorder
-        .record(site.path(), &page, cancel)?
-        .context("No page drew on WebGPU")?;
-    Ok(Some(screens.embed(pkg)?.to_owned()))
+    let name = pkg.file_name().context("pkg directory name")?;
+    let module = MarkedModule::place(pkg, &site.path().join(name))?;
+    let work = record_first_screen_work(site.path(), &page, recorder.as_ref(), cancel)?;
+    let webgpu = match (work.webgpu, recorder) {
+        (Some(screens), _) => format!("Wrote pkg/{}", screens.embed(pkg)?),
+        (None, Some(_)) => "No page drew on WebGPU; the page starts WebGPU with its module.".into(),
+        (None, None) => {
+            "The app's Cranpose has no recorder for WebGPU; the page starts WebGPU with its module."
+                .into()
+        }
+    };
+    emit(Event::Log { text: webgpu });
+    let text = module.move_unrun_branches(&work.code)?;
+    emit(Event::Log { text });
+    Ok(())
 }
 
 /// Writes `pkg/first_screen_glsl.txt` from the stage list `stages` with the

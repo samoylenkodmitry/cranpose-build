@@ -215,6 +215,13 @@ page does the same work and its download is smaller: 7 to 8 % with gzip and 2 %
 with brotli on Cranpose's own pages. `wasm-opt` sorts the functions again, so run
 no other tool on the module after the build. A module that holds offsets into its
 code, such as a debugger's lines, stays as it is.
+The packaged page asks for the module while the browser still reads the page's
+document. The build writes an inline script into the packaged copy of the
+document for that. The page's own request takes the answer, so the browser loads
+the module once. A document that works out the names of its imports as it runs
+stays as it is, because such a page may choose another module. A
+Content-Security-Policy without inline scripts blocks the script. The page then
+loads the module as before.
 The site must serve the whole `pkg/` directory. The page asks for
 `first_screen_glsl.txt` and `first_screen_webgpu.json` beside its `.wasm` file,
 under the same names. A page that gets a 404 for one of them still starts and

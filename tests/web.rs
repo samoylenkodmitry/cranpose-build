@@ -1,6 +1,6 @@
 use anyhow::Result;
 use cranpose_build::{
-    Cancellation, Platform, Request, engine, first_screen_code::MarkedModule,
+    Cancellation, Platform, Request, early_request, engine, first_screen_code::MarkedModule,
     function_order::put_alike_together, web,
 };
 use std::{fs, path::Path};
@@ -281,6 +281,38 @@ fn far_copies_of_a_function_stand_together() -> Result<()> {
     let told = put_alike_together(pkg.path())?;
     assert!(told.starts_with("The module stays as it is"), "{told}");
     assert_eq!(fs::read(&module)?, lines);
+    Ok(())
+}
+
+#[test]
+fn a_packaged_page_asks_for_its_module_early() -> Result<()> {
+    let site = tempfile::tempdir()?;
+    let pkg = site.path().join("pkg");
+    fs::create_dir(&pkg)?;
+    fs::write(pkg.join("app_bg.wasm"), "")?;
+    let document = site.path().join("index.html");
+    let page = |script: &str| {
+        format!("<!doctype html><title>App</title><script type=\"module\">{script}</script>")
+    };
+
+    fs::write(&document, page("import init from './pkg/app.js'; init();"))?;
+    let told = early_request::put_into(&document, &pkg)?;
+    assert!(
+        told.starts_with("The page asks for pkg/app_bg.wasm"),
+        "{told}"
+    );
+    let asks = fs::read_to_string(&document)?;
+    let request = asks.find("\"pkg/app_bg.wasm\"").expect("the early request");
+    assert!(request < asks.find("<title>").expect("the title"), "{asks}");
+
+    let chooses = page("import(gpu ? './pkg/app.js' : './pkg/cpu.js');");
+    fs::write(&document, &chooses)?;
+    let told = early_request::put_into(&document, &pkg)?;
+    assert!(
+        told.starts_with("The page's document stays as it is"),
+        "{told}"
+    );
+    assert_eq!(fs::read_to_string(&document)?, chooses);
     Ok(())
 }
 

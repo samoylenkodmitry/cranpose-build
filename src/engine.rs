@@ -862,6 +862,11 @@ fn package(
                 .file_name()
                 .context("Web page name")?,
         );
+        if request.release {
+            let served = path.join(pkg.file_name().context("pkg directory name")?);
+            let text = crate::early_request::put_into(&page, &served)?;
+            emit(Event::Log { text });
+        }
         return Ok((path, Some(page)));
     }
     let source = plan

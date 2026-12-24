@@ -864,7 +864,7 @@ fn package(
         );
         if request.release {
             let served = path.join(pkg.file_name().context("pkg directory name")?);
-            let text = crate::early_request::put_into(&page, &served)?;
+            let text = crate::early_request::put_into(&page, &served, FIRST_SCREEN_GLSL)?;
             emit(Event::Log { text });
         }
         return Ok((path, Some(page)));

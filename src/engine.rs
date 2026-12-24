@@ -434,6 +434,24 @@ fn write_site(project: &Project, pkg: &Path, site: &Path) -> Result<()> {
 /// page with first-screen records fetches beside its wasm.
 const FIRST_SCREEN_GLSL: &str = "first_screen_glsl.txt";
 
+/// The page with the module in `pkg`, for headless Chrome to open, and the
+/// name of its HTML file.
+fn recording_site(project: &Project, pkg: &Path) -> Result<(tempfile::TempDir, String)> {
+    let site = tempfile::Builder::new()
+        .prefix("cranpose-web-site-")
+        .tempdir()?;
+    write_site(project, pkg, site.path())?;
+    let page = project
+        .config
+        .web
+        .index
+        .file_name()
+        .context("Web page name")?
+        .to_string_lossy()
+        .into_owned();
+    Ok((site, page))
+}
+
 /// Records the first screen of the page the first build made and builds the
 /// module again with it embedded. A recording that fails leaves the first
 /// build: the page then builds its first screen's pipelines in its first
@@ -450,18 +468,7 @@ fn embed_first_screen(
     emit(Event::Stage {
         message: "Recording the first screen in headless Chrome".into(),
     });
-    let site = tempfile::Builder::new()
-        .prefix("cranpose-web-site-")
-        .tempdir()?;
-    write_site(project, pkg, site.path())?;
-    let page = project
-        .config
-        .web
-        .index
-        .file_name()
-        .context("Web page name")?
-        .to_string_lossy()
-        .into_owned();
+    let (site, page) = recording_site(project, pkg)?;
     let first_screen = match crate::web::record_first_screen(site.path(), &page, cancel, |text| {
         emit(Event::Log { text: text.into() })
     }) {
@@ -498,26 +505,76 @@ fn embed_first_screen(
     process::execute(command, Duration::from_secs(7200), cancel, |text| {
         emit(Event::Log { text: text.into() })
     })?;
-    if first_screen.stages.is_empty() {
-        return Ok(());
-    }
-    let stages = records.join("first_screen_stages.txt");
-    fs::write(&stages, first_screen.stage_list())?;
-    emit(Event::Stage {
-        message: "Writing the GLSL of the first screen's WebGL stages".into(),
-    });
-    if let Err(error) = write_first_screen_glsl(project, plan, &stages, cancel, emit) {
-        cancel.check()?;
-        if request.strict_shaders {
-            return Err(error.context("Strict shader GLSL emission failed for web release"));
-        }
-        emit(Event::Log {
-            text: format!(
-                "The first screen's GLSL was not written ({error:#}); on WebGL the page builds those stages from its templates."
-            ),
+    if !first_screen.stages.is_empty() {
+        let stages = records.join("first_screen_stages.txt");
+        fs::write(&stages, first_screen.stage_list())?;
+        emit(Event::Stage {
+            message: "Writing the GLSL of the first screen's WebGL stages".into(),
         });
+        if let Err(error) = write_first_screen_glsl(project, plan, &stages, cancel, emit) {
+            cancel.check()?;
+            if request.strict_shaders {
+                return Err(error.context("Strict shader GLSL emission failed for web release"));
+            }
+            emit(Event::Log {
+                text: format!(
+                    "The first screen's GLSL was not written ({error:#}); on WebGL the page builds those stages from its templates."
+                ),
+            });
+        }
+    }
+    if first_screen.webgpu {
+        emit(Event::Stage {
+            message: "Recording what the first screen creates on WebGPU".into(),
+        });
+        let text = match write_first_screen_webgpu(project, plan, cancel) {
+            Ok(Some(file)) => format!("Wrote pkg/{file}"),
+            Ok(None) => "The app's Cranpose has no recorder for WebGPU; the page starts WebGPU with its module.".into(),
+            Err(error) => {
+                cancel.check()?;
+                format!(
+                    "The first screen on WebGPU was not recorded ({error:#}); the page starts WebGPU with its module."
+                )
+            }
+        };
+        emit(Event::Log { text });
     }
     Ok(())
+}
+
+/// The Cargo arguments of the web build of `plan`.
+fn web_cargo_args(plan: &Plan) -> Vec<String> {
+    plan.arguments
+        .iter()
+        .skip_while(|argument| *argument != "--")
+        .skip(1)
+        .cloned()
+        .collect()
+}
+
+/// Writes what the page's first screen creates on WebGPU into `pkg/`, with the
+/// recorder of the app's Cranpose version, and makes the page fetch it as it
+/// loads. Returns the name of the file, or `None` when that version has no
+/// recorder.
+fn write_first_screen_webgpu(
+    project: &Project,
+    plan: &Plan,
+    cancel: &Cancellation,
+) -> Result<Option<String>> {
+    let pkg = plan.expected_binary.as_ref().context("Expected pkg")?;
+    let Some(recorder) = crate::web::WebGpuRecorder::find(
+        project.package.manifest_path.as_std_path(),
+        &web_cargo_args(plan),
+        cancel,
+    )?
+    else {
+        return Ok(None);
+    };
+    let (site, page) = recording_site(project, pkg)?;
+    let screens = recorder
+        .record(site.path(), &page, cancel)?
+        .context("No page drew on WebGPU")?;
+    Ok(Some(screens.embed(pkg)?.to_owned()))
 }
 
 /// Writes `pkg/first_screen_glsl.txt` from the stage list `stages` with the
@@ -532,16 +589,9 @@ fn write_first_screen_glsl(
     emit: &mut impl FnMut(Event),
 ) -> Result<()> {
     let pkg = plan.expected_binary.as_ref().context("Expected pkg")?;
-    let cargo_args = plan
-        .arguments
-        .iter()
-        .skip_while(|argument| *argument != "--")
-        .skip(1)
-        .cloned()
-        .collect::<Vec<_>>();
     let writer = crate::web::GlslWriter::find(
         project.package.manifest_path.as_std_path(),
-        &cargo_args,
+        &web_cargo_args(plan),
         cancel,
     )?
     .context("The app's Cranpose has no cranpose-first-screen-glsl")?;

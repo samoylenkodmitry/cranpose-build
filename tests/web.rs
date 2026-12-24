@@ -114,6 +114,88 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
     Ok(())
 }
 
+#[test]
+fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
+    let root = tempfile::Builder::new()
+        .prefix("cranpose webgpu ")
+        .tempdir()?;
+    // The app's web build resolves a stand-in for Cranpose, whose recorder
+    // takes what a page leaves in `made`.
+    web_fixture(root.path())?;
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='1.0.0'\nedition='2024'\n\n[lib]\ncrate-type=['cdylib','rlib']\n\n[features]\nweb=['dep:cranpose']\n\n[dependencies]\ncranpose={path='own cranpose',optional=true}\n",
+    )?;
+    let cranpose = root.path().join("own cranpose");
+    fs::create_dir_all(cranpose.join("src/web"))?;
+    fs::write(
+        cranpose.join("Cargo.toml"),
+        "[package]\nname='cranpose'\nversion='1.0.0'\nedition='2024'\n",
+    )?;
+    fs::write(cranpose.join("src/lib.rs"), "")?;
+    let manifest = root.path().join("Cargo.toml");
+    let cancel = Cancellation::default();
+    let web_build = ["--offline", "--features", "web"].map(String::from);
+    assert!(
+        web::WebGpuRecorder::find(&manifest, &web_build, &cancel)?.is_none(),
+        "a Cranpose without the recorder"
+    );
+    fs::write(
+        cranpose.join("src/web/record_first_screen_webgpu.js"),
+        "globalThis.__cranposeFirstScreenRecorder = {\
+           recorded: async () => globalThis.made ?? null,\
+           joined: async records => ({\
+             file: 'first_screen_webgpu.json', text: JSON.stringify(records),\
+             marker: 'let screens = null;', replacement: `let screens = ${records.length};`,\
+           }),\
+         };",
+    )?;
+    let recorder = web::WebGpuRecorder::find(&manifest, &web_build, &cancel)?
+        .expect("the web build resolves the recorder");
+    if web::find_chrome().is_none() {
+        eprintln!("skipped: no Chrome or Chromium");
+        return Ok(());
+    }
+    let site = root.path().join("the site");
+    let snippets = site.join("pkg/snippets/cranpose-0123");
+    fs::create_dir_all(&snippets)?;
+    let script = snippets.join("inline0.js");
+    fs::write(&script, "let screens = null;\n")?;
+    let page = |made: &str| {
+        format!(
+            "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><script>\
+             {made}\
+             if (globalThis.__cranposeRecordFirstScreen) globalThis.__cranposeFirstScreenPipelines = new Uint8Array([5]);\
+             </script>"
+        )
+    };
+    fs::write(
+        site.join("index.html"),
+        page("globalThis.made = { z: 1.50, a: innerWidth };"),
+    )?;
+    let screens = recorder
+        .record(&site, "index.html", &cancel)?
+        .expect("the pages left their first screens");
+    let pkg = site.join("pkg");
+    assert_eq!(screens.embed(&pkg)?, "first_screen_webgpu.json");
+    assert_eq!(
+        fs::read_to_string(pkg.join("first_screen_webgpu.json"))?,
+        r#"[{"z":1.5,"a":412},{"z":1.5,"a":1280}]"#,
+        "each viewport's record with its own order of keys"
+    );
+    assert_eq!(fs::read_to_string(&script)?, "let screens = 2;\n");
+    assert!(
+        screens.embed(&pkg).is_err(),
+        "a page without the line reads no file"
+    );
+    fs::write(site.join("index.html"), page(""))?;
+    assert!(
+        recorder.record(&site, "index.html", &cancel)?.is_none(),
+        "a page that drew on WebGL"
+    );
+    Ok(())
+}
+
 /// An app whose web feature brings in a stand-in for Cranpose's
 /// `cranpose-shader-precompile`: its `cranpose-first-screen-glsl` writes how many
 /// stages it read.

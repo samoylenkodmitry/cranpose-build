@@ -199,13 +199,31 @@ build takes that program from the Cranpose packages of the app's own web build,
 so its shaders are the page's. The program builds once into
 `<target-dir>/cranpose-web/glsl-writer`. A page on WebGL fetches the file as it
 loads and compiles each program of its first screen from that GLSL.
-Where the page drew on WebGPU, the build opens it once more at each viewport and
-writes `pkg/first_screen_webgpu.json`: the shaders, the layouts and the pipelines
+The build then opens the page once more at each viewport, on WebGL and on WebGPU.
+Where the page drew on WebGPU, the build writes
+`pkg/first_screen_webgpu.json`: the shaders, the layouts and the pipelines
 that its first screen creates on the device. The recorder is a file of the app's
 own Cranpose version. A version without it gets no such file. At a visitor's
 first start of a build, the page fetches the file as it loads and creates those
 pipelines while the browser still reads the WebAssembly. A later start reads no
 file, as the browser keeps the compiled pipelines.
+The same runs mark which code of the WebAssembly the first screen runs. A
+browser compiles a function whole at its first call. The build gives each branch
+that no run took a function of its own, so the browser compiles it when it first
+runs. At last the build puts functions that are alike next to each other. The
+page does the same work and its download is smaller: 7 to 8 % with gzip and 2 %
+with brotli on Cranpose's own pages. `wasm-opt` sorts the functions again, so run
+no other tool on the module after the build. A module that holds offsets into its
+code, such as a debugger's lines, stays as it is.
+The packaged page asks for the module while the browser still reads the page's
+document. The build writes an inline script into the packaged copy of the
+document for that. The page's own request takes the answer, so the browser loads
+the module once. A page on WebGL asks for `first_screen_glsl.txt` there too. In a
+first start on Android the script asks the browser for a WebGPU adapter to know
+that and hands the answer to the page. A document that works out the names of its imports as it runs
+stays as it is, because such a page may choose another module. A
+Content-Security-Policy without inline scripts blocks the script. The page then
+loads the module as before.
 The site must serve the whole `pkg/` directory. The page asks for
 `first_screen_glsl.txt` and `first_screen_webgpu.json` beside its `.wasm` file,
 under the same names. A page that gets a 404 for one of them still starts and

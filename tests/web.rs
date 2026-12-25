@@ -1,5 +1,8 @@
 use anyhow::Result;
-use cranpose_build::{Cancellation, Platform, Request, engine, web};
+use cranpose_build::{
+    Cancellation, Platform, Request, early_request, engine, first_screen_code::MarkedModule,
+    function_order::put_alike_together, web,
+};
 use std::{fs, path::Path};
 
 fn web_fixture(root: &Path) -> Result<()> {
@@ -171,10 +174,11 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     };
     fs::write(
         site.join("index.html"),
-        page("globalThis.made = { z: 1.50, a: innerWidth };"),
+        page("if (!location.search) globalThis.made = { z: 1.50, a: innerWidth };"),
     )?;
-    let screens = recorder
-        .record(&site, "index.html", &cancel)?
+    let record = || web::record_first_screen_work(&site, "index.html", Some(&recorder), &cancel);
+    let screens = record()?
+        .webgpu
         .expect("the pages left their first screens");
     let pkg = site.join("pkg");
     assert_eq!(screens.embed(&pkg)?, "first_screen_webgpu.json");
@@ -189,10 +193,136 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
         "a page without the line reads no file"
     );
     fs::write(site.join("index.html"), page(""))?;
+    assert!(record()?.webgpu.is_none(), "a page that drew on WebGL");
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_no_first_screen_runs_leaves_its_function() -> Result<()> {
+    if web::find_chrome().is_none() {
+        eprintln!("skipped: no Chrome or Chromium");
+        return Ok(());
+    }
+    let root = tempfile::Builder::new()
+        .prefix("cranpose code ")
+        .tempdir()?;
+    // One branch for the phone, one for the desktop and one that no first
+    // screen runs, each with enough code to be worth a move.
+    let code = "(local.set $x (i32.add (i32.mul (local.get $x) (i32.const 1103515245)) (i32.const 123456789)))".repeat(6);
+    let branch = |screen: u32| {
+        format!("(if (i32.eq (local.get $screen) (i32.const {screen})) (then {code}))")
+    };
+    let wasm = wat::parse_str(format!(
+        "(module (func (export \"draw\") (param $screen i32) (result i32) (local $x i32) {} {} {} (local.get $x)))",
+        branch(0),
+        branch(1),
+        branch(2)
+    ))?;
+    let pkg = root.path().join("built/pkg");
+    let site = root.path().join("the site");
+    fs::create_dir_all(&pkg)?;
+    fs::create_dir_all(site.join("pkg"))?;
+    fs::write(pkg.join("page_bg.wasm"), &wasm)?;
+    fs::write(
+        site.join("index.html"),
+        "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><script type=\"module\">\
+         const { instance } = await WebAssembly.instantiateStreaming(fetch('pkg/page_bg.wasm'));\
+         instance.exports.draw(innerWidth > 800 ? 1 : 0);\
+         globalThis.__cranposeFirstScreenPipelines = new Uint8Array([5]);\
+         </script>",
+    )?;
+    let module = MarkedModule::place(&pkg, &site.join("pkg"))?;
+    let cancel = Cancellation::default();
+    let work = web::record_first_screen_work(&site, "index.html", None, &cancel)?;
+    let told = module.move_unrun_branches(&work.code)?;
+    assert!(told.starts_with("Moved 1 branches"), "{told}");
+    assert_ne!(fs::read(pkg.join("page_bg.wasm"))?, wasm);
+    Ok(())
+}
+
+#[test]
+fn far_copies_of_a_function_stand_together() -> Result<()> {
+    // Sixteen functions of 6 KB and a copy of each after the last one.
+    let function = |place: u32| {
+        let mut constant = place % 16 + 1;
+        let steps: String = (0..700)
+            .map(|_| {
+                constant = constant.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                format!("(i32.const {constant}) i32.add ")
+            })
+            .collect();
+        format!("(func (export \"f{place}\") (param i32) (result i32) local.get 0 {steps})")
+    };
+    let functions: String = (0..32).map(function).collect();
+    let pkg = tempfile::tempdir()?;
+    let module = pkg.path().join("page_bg.wasm");
+    fs::write(&module, wat::parse_str(format!("(module {functions})"))?)?;
+    let near = |wasm: &[u8]| {
+        let mut seen = std::collections::HashMap::new();
+        wasm.windows(12)
+            .enumerate()
+            .filter(|&(at, text)| {
+                seen.insert(text.to_vec(), at)
+                    .is_some_and(|before| at - before < 32 * 1024)
+            })
+            .count()
+    };
+    let before = near(&fs::read(&module)?);
+    let told = put_alike_together(pkg.path())?;
+    assert!(told.starts_with("Put functions"), "{told}");
+    let after = near(&fs::read(&module)?);
     assert!(
-        recorder.record(&site, "index.html", &cancel)?.is_none(),
-        "a page that drew on WebGL"
+        after > before + 40_000,
+        "{before} -> {after} bytes with a near copy"
     );
+
+    let lines = wat::parse_str("(module (func) (@custom \".debug_line\" \"offsets\"))")?;
+    fs::write(&module, &lines)?;
+    let told = put_alike_together(pkg.path())?;
+    assert!(told.starts_with("The module stays as it is"), "{told}");
+    assert_eq!(fs::read(&module)?, lines);
+    Ok(())
+}
+
+#[test]
+fn a_packaged_page_asks_for_its_files_early() -> Result<()> {
+    const LINKS: &str = "first_screen_glsl.txt";
+    let site = tempfile::tempdir()?;
+    let pkg = site.path().join("pkg");
+    fs::create_dir(&pkg)?;
+    fs::write(pkg.join("app_bg.wasm"), "")?;
+    let document = site.path().join("index.html");
+    let page = |script: &str| {
+        format!("<!doctype html><title>App</title><script type=\"module\">{script}</script>")
+    };
+
+    fs::write(&document, page("import init from './pkg/app.js'; init();"))?;
+    let told = early_request::put_into(&document, &pkg, LINKS)?;
+    assert!(
+        told.starts_with("The page asks for pkg/app_bg.wasm"),
+        "{told}"
+    );
+    let asks = fs::read_to_string(&document)?;
+    let request = asks.find("\"pkg/app_bg.wasm\"").expect("the early request");
+    assert!(request < asks.find("<title>").expect("the title"), "{asks}");
+    assert!(!asks.contains(LINKS), "{asks}");
+
+    fs::write(pkg.join(LINKS), "")?;
+    let told = early_request::put_into(&document, &pkg, LINKS)?;
+    assert!(
+        told.starts_with("The page asks for pkg/app_bg.wasm and pkg/first_screen_glsl.txt"),
+        "{told}"
+    );
+    assert!(fs::read_to_string(&document)?.contains("\"pkg/first_screen_glsl.txt\""));
+
+    let chooses = page("import(gpu ? './pkg/app.js' : './pkg/cpu.js');");
+    fs::write(&document, &chooses)?;
+    let told = early_request::put_into(&document, &pkg, LINKS)?;
+    assert!(
+        told.starts_with("The page's document stays as it is"),
+        "{told}"
+    );
+    assert_eq!(fs::read_to_string(&document)?, chooses);
     Ok(())
 }
 

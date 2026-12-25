@@ -3,7 +3,10 @@ pub mod config;
 #[cfg(feature = "dev")]
 pub mod dev;
 pub mod download;
+pub mod early_request;
 pub mod engine;
+pub mod first_screen_code;
+pub mod function_order;
 pub mod github;
 pub mod page_scripts;
 pub mod platform;

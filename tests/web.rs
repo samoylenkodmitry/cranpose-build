@@ -286,7 +286,8 @@ fn far_copies_of_a_function_stand_together() -> Result<()> {
 
 #[test]
 fn a_packaged_page_asks_for_its_files_early() -> Result<()> {
-    const LINKS: &str = "first_screen_glsl.txt";
+    use early_request::{FIRST_SCREEN_GLSL, FIRST_SCREEN_WEBGPU};
+
     let site = tempfile::tempdir()?;
     let pkg = site.path().join("pkg");
     fs::create_dir(&pkg)?;
@@ -297,7 +298,7 @@ fn a_packaged_page_asks_for_its_files_early() -> Result<()> {
     };
 
     fs::write(&document, page("import init from './pkg/app.js'; init();"))?;
-    let told = early_request::put_into(&document, &pkg, LINKS)?;
+    let told = early_request::put_into(&document, &pkg)?;
     assert!(
         told.starts_with("The page asks for pkg/app_bg.wasm"),
         "{told}"
@@ -305,19 +306,26 @@ fn a_packaged_page_asks_for_its_files_early() -> Result<()> {
     let asks = fs::read_to_string(&document)?;
     let request = asks.find("\"pkg/app_bg.wasm\"").expect("the early request");
     assert!(request < asks.find("<title>").expect("the title"), "{asks}");
-    assert!(!asks.contains(LINKS), "{asks}");
+    assert!(!asks.contains(FIRST_SCREEN_GLSL), "{asks}");
+    assert!(!asks.contains(FIRST_SCREEN_WEBGPU), "{asks}");
 
-    fs::write(pkg.join(LINKS), "")?;
-    let told = early_request::put_into(&document, &pkg, LINKS)?;
+    fs::write(pkg.join(FIRST_SCREEN_GLSL), "")?;
+    fs::write(pkg.join(FIRST_SCREEN_WEBGPU), "")?;
+    let told = early_request::put_into(&document, &pkg)?;
     assert!(
-        told.starts_with("The page asks for pkg/app_bg.wasm and pkg/first_screen_glsl.txt"),
+        told.starts_with(
+            "The page asks for pkg/app_bg.wasm, pkg/first_screen_glsl.txt, \
+             pkg/first_screen_webgpu.json"
+        ),
         "{told}"
     );
-    assert!(fs::read_to_string(&document)?.contains("\"pkg/first_screen_glsl.txt\""));
+    let asks = fs::read_to_string(&document)?;
+    assert!(asks.contains("\"pkg/first_screen_glsl.txt\""), "{asks}");
+    assert!(asks.contains("\"pkg/first_screen_webgpu.json\""), "{asks}");
 
     let chooses = page("import(gpu ? './pkg/app.js' : './pkg/cpu.js');");
     fs::write(&document, &chooses)?;
-    let told = early_request::put_into(&document, &pkg, LINKS)?;
+    let told = early_request::put_into(&document, &pkg)?;
     assert!(
         told.starts_with("The page's document stays as it is"),
         "{told}"

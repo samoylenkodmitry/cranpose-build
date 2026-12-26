@@ -218,7 +218,8 @@ code, such as a debugger's lines, stays as it is.
 The packaged page asks for the module while the browser still reads the page's
 document. The build writes an inline script into the packaged copy of the
 document for that. The page's own request takes the answer, so the browser loads
-the module once. A page on WebGL asks for `first_screen_glsl.txt` there too. In a
+the module once. A page on WebGL asks for `first_screen_glsl.txt` there too, and a
+first start on WebGPU for `first_screen_webgpu.json`. In a
 first start on Android the script asks the browser for a WebGPU adapter to know
 that and hands the answer to the page. A document that works out the names of its imports as it runs
 stays as it is, because such a page may choose another module. A

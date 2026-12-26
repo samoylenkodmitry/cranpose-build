@@ -1,6 +1,11 @@
 use crate::{
-    Cancellation, Host, Platform, Request, first_screen_code::MarkedModule, process,
-    project::Project, tools, web::record_first_screen_work,
+    Cancellation, Host, Platform, Request,
+    early_request::{FIRST_SCREEN_GLSL, FIRST_SCREEN_WEBGPU},
+    first_screen_code::MarkedModule,
+    process,
+    project::Project,
+    tools,
+    web::record_first_screen_work,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -433,10 +438,6 @@ fn write_site(project: &Project, pkg: &Path, site: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The file of the exact GLSL of the first screen's WebGL stages, which a
-/// page with first-screen records fetches beside its wasm.
-const FIRST_SCREEN_GLSL: &str = "first_screen_glsl.txt";
-
 /// The page with the module in `pkg`, for headless Chrome to open, and the
 /// name of its HTML file.
 fn recording_site(project: &Project, pkg: &Path) -> Result<(tempfile::TempDir, String)> {
@@ -693,13 +694,15 @@ pub fn build(
     let plan = make_plan(&project, request)?;
     let supplied_records = write_supplied_pipeline_records(&project, request)?;
     if request.platform == Platform::Web {
-        // The GLSL of an earlier build's first screen does not belong to this
+        // The files of an earlier build's first screen do not belong to this
         // build.
         let pkg = plan.expected_binary.as_ref().context("Expected pkg")?;
-        if let Err(error) = fs::remove_file(pkg.join(FIRST_SCREEN_GLSL))
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(error.into());
+        for file in [FIRST_SCREEN_GLSL, FIRST_SCREEN_WEBGPU] {
+            if let Err(error) = fs::remove_file(pkg.join(file))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(error.into());
+            }
         }
     }
     let manifest_file = collect_shader_manifest(
@@ -864,7 +867,7 @@ fn package(
         );
         if request.release {
             let served = path.join(pkg.file_name().context("pkg directory name")?);
-            let text = crate::early_request::put_into(&page, &served, FIRST_SCREEN_GLSL)?;
+            let text = crate::early_request::put_into(&page, &served)?;
             emit(Event::Log { text });
         }
         return Ok((path, Some(page)));

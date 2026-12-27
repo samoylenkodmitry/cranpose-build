@@ -1,4 +1,6 @@
-use anyhow::{Context, Result};
+#[cfg(target_os = "macos")]
+use anyhow::Context;
+use anyhow::Result;
 use cranpose_build::Config;
 #[cfg(target_os = "macos")]
 use cranpose_build::{Cancellation, Host, Request, engine, tools};

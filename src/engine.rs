@@ -916,7 +916,16 @@ fn package(
     }
     if apple {
         stage_metal_binary_archives(project, &resources)?;
+        stage_capability_usage_strings(project, &resources)?;
         write_plist(project, request, &executable, &contents.join("Info.plist"))?;
+        if request.platform.os() == "macos" {
+            if let Some(icon) = &project.config.macos.icon {
+                copy_resource(&project.root.join(icon), &resources)?;
+            }
+            for asset in &project.config.macos.resources {
+                copy_resource(&project.root.join(asset), &resources)?;
+            }
+        }
         if request.platform.os() == "ios" {
             for asset in &project.config.ios.resources {
                 copy_resource(&project.root.join(asset), &resources)?;
@@ -935,20 +944,20 @@ fn package(
             }
         }
         if Host::default().os == "macos" {
+            let identity = if request.platform.os() == "ios" {
+                project.config.ios.identity()
+            } else {
+                project.config.macos.identity()
+            }
+            .unwrap_or("-");
+            let entitlements = if request.platform.os() == "ios" {
+                project.config.ios.entitlements.as_ref()
+            } else {
+                project.config.macos.entitlements.as_ref()
+            };
             let mut sign = Command::new(tools::tool("codesign")?);
-            sign.args([
-                "--force",
-                "--sign",
-                project
-                    .config
-                    .ios
-                    .identity()
-                    .filter(|_| request.platform.os() == "ios")
-                    .unwrap_or("-"),
-            ]);
-            if request.platform.os() == "ios"
-                && let Some(entitlements) = &project.config.ios.entitlements
-            {
+            sign.args(["--force", "--sign", identity]);
+            if let Some(entitlements) = entitlements {
                 sign.arg("--entitlements")
                     .arg(project.root.join(entitlements));
             }
@@ -982,27 +991,82 @@ fn android_identifier(plan: &Plan, project: &Project, request: &Request) -> Resu
     Ok(id.into())
 }
 
+fn capability_dirs(project: &Project) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(custom) = std::env::var_os("CRANPOSE_CAPABILITIES_DIR")
+        && !custom.is_empty()
+    {
+        dirs.push(PathBuf::from(custom));
+    }
+    dirs.push(project.workspace_root.join("target").join("cranpose"));
+    let target_caps = project.target_dir.join("cranpose");
+    if !dirs.contains(&target_caps) {
+        dirs.push(target_caps);
+    }
+    dirs
+}
+
+fn find_capability_usage_plist(project: &Project) -> Option<PathBuf> {
+    let file_name = format!("{}-usage.plist", project.package.name);
+    capability_dirs(project)
+        .into_iter()
+        .map(|dir| dir.join(&file_name))
+        .find(|path| path.is_file())
+}
+
+fn stage_capability_usage_strings(project: &Project, resources: &Path) -> Result<()> {
+    let dir_name = format!("{}-usage", project.package.name);
+    let Some(dir) = capability_dirs(project)
+        .into_iter()
+        .map(|base| base.join(&dir_name))
+        .find(|path| path.is_dir())
+    else {
+        return Ok(());
+    };
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&dir).with_context(|| format!("Read {}", dir.display()))? {
+        let path = entry?.path();
+        if path.is_dir() && path.extension().is_some_and(|ext| ext == "lproj") {
+            entries.push(path);
+        }
+    }
+    entries.sort();
+    for lproj in entries {
+        copy_resource(&lproj, resources)?;
+    }
+    Ok(())
+}
+
 fn write_plist(
     project: &Project,
     request: &Request,
     executable: &Path,
     destination: &Path,
 ) -> Result<()> {
-    let mut value = if request.platform.os() == "ios" {
-        project
-            .config
-            .ios
-            .plist
-            .as_ref()
-            .map(|p| plist::Value::from_file(project.root.join(p)))
-            .transpose()?
+    let base_plist = if request.platform.os() == "ios" {
+        project.config.ios.plist.as_ref()
     } else {
-        None
-    }
-    .unwrap_or_else(|| plist::Value::Dictionary(Default::default()));
+        project.config.macos.plist.as_ref()
+    };
+    let mut value = base_plist
+        .map(|p| plist::Value::from_file(project.root.join(p)))
+        .transpose()?
+        .unwrap_or_else(|| plist::Value::Dictionary(Default::default()));
     let dict = value
         .as_dictionary_mut()
         .context("Info.plist root must be a dictionary")?;
+    if let Some(usage_path) = find_capability_usage_plist(project) {
+        let usage = plist::Value::from_file(&usage_path)
+            .with_context(|| format!("Read {}", usage_path.display()))?;
+        let usage_dict = usage
+            .as_dictionary()
+            .with_context(|| format!("{} root must be a dictionary", usage_path.display()))?;
+        for (key, val) in usage_dict {
+            if !dict.contains_key(key) {
+                dict.insert(key.clone(), val.clone());
+            }
+        }
+    }
     for (key, value) in [
         (
             "CFBundleExecutable",
@@ -1025,6 +1089,17 @@ fn write_plist(
     }
     if !dict.contains_key("CFBundleVersion") {
         dict.insert("CFBundleVersion".into(), "1".into());
+    }
+    if request.platform.os() == "macos" {
+        if !dict.contains_key("NSHighResolutionCapable") {
+            dict.insert("NSHighResolutionCapable".into(), true.into());
+        }
+        if !dict.contains_key("CFBundleIconFile")
+            && let Some(icon) = &project.config.macos.icon
+            && let Some(stem) = icon.file_stem().and_then(|s| s.to_str())
+        {
+            dict.insert("CFBundleIconFile".into(), stem.into());
+        }
     }
     if request.platform.os() == "ios" {
         dict.insert("LSRequiresIPhoneOS".into(), true.into());

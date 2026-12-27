@@ -13,6 +13,7 @@ pub struct Config {
     pub targets: BTreeMap<String, Target>,
     pub android: Android,
     pub ios: Ios,
+    pub macos: Macos,
     pub web: Web,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -58,6 +59,16 @@ pub struct Ios {
     pub entitlements: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Macos {
+    pub plist: Option<PathBuf>,
+    pub icon: Option<PathBuf>,
+    pub resources: Vec<PathBuf>,
+    pub identity: Option<String>,
+    pub entitlements: Option<PathBuf>,
+}
+
 /// The web page: the HTML file that loads the application's `pkg/` module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -73,6 +84,13 @@ impl Default for Web {
 }
 
 impl Ios {
+    /// The development or distribution identity; `-` (ad-hoc) counts as none.
+    pub fn identity(&self) -> Option<&str> {
+        self.identity.as_deref().filter(|identity| *identity != "-")
+    }
+}
+
+impl Macos {
     /// The development or distribution identity; `-` (ad-hoc) counts as none.
     pub fn identity(&self) -> Option<&str> {
         self.identity.as_deref().filter(|identity| *identity != "-")

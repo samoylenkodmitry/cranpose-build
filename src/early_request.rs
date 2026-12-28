@@ -5,7 +5,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
-use cranpose_first_screen_code::{Error, FirstScreenFiles, request_early};
+use cranpose_first_screen_code::{Error, FileNames, FirstScreenFiles, PageModules, request_early};
 
 use crate::first_screen_code::module_of;
 
@@ -42,7 +42,12 @@ pub fn put_into(document: &Path, pkg: &Path) -> Result<String> {
     };
     let page =
         fs::read_to_string(document).with_context(|| format!("Read {}", document.display()))?;
-    match request_early(&page, &module, files) {
+    let modules = PageModules {
+        gpu: &module,
+        cpu: None,
+        names: FileNames::Fixed,
+    };
+    match request_early(&page, modules, files) {
         Ok(asks) => {
             fs::write(document, asks)?;
             let files = [Some(module), programs, pipelines].into_iter().flatten();

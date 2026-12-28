@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "cranpose-build"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -385,9 +385,9 @@ dependencies = [
 
 [[package]]
 name = "cranpose-first-screen-code"
-version = "0.34.0"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6410fea6498a70de4a021f856bb585cb1fd9c57ec4692d9f7c71700d8ad1f44c"
+checksum = "eeeff21cbdcd3d4d59b3d8d2673482b7e65bc526b5067ac2ea5ad0edb92bb165"
 dependencies = [
  "miniz_oxide",
  "thiserror",

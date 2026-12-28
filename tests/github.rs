@@ -71,6 +71,8 @@ impl Fixture {
         git(&repo, &["init", "-q", "-b", "main"])?;
         git(&repo, &["config", "user.name", "Fixture"])?;
         git(&repo, &["config", "user.email", "fixture@example.com"])?;
+        // The settings of the machine may ask for a signature, which opens a dialog.
+        git(&repo, &["config", "commit.gpgsign", "false"])?;
         git(
             &repo,
             &[

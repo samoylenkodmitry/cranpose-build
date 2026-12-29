@@ -214,8 +214,10 @@ struct Viewport {
     user_agent: Option<&'static str>,
 }
 
-/// A phone's viewport, with its user agent, and a desktop window's.
-const VIEWPORTS: [Viewport; 2] = [
+/// A phone's viewport, with its user agent, and the windows of a dense desktop
+/// screen and of a plain one. An app may draw with other pipelines where a pixel
+/// of the page is one of the screen.
+const VIEWPORTS: [Viewport; 3] = [
     Viewport {
         width: 412,
         height: 915,
@@ -229,6 +231,13 @@ const VIEWPORTS: [Viewport; 2] = [
         width: 1280,
         height: 800,
         scale: 2.0,
+        mobile: false,
+        user_agent: None,
+    },
+    Viewport {
+        width: 1920,
+        height: 1080,
+        scale: 1.0,
         mobile: false,
         user_agent: None,
     },
@@ -258,8 +267,8 @@ impl FirstScreen {
     }
 }
 
-/// Opens `page` of the site in `root` in headless Chrome at a phone's and a
-/// desktop's viewport, on WebGL and on the backend the page picks itself,
+/// Opens `page` of the site in `root` in headless Chrome at a phone's and
+/// two desktops' viewports, on WebGL and on the backend the page picks itself,
 /// and returns the first screens it recorded. A run that records the
 /// pipelines an earlier one did, as one on a Chrome without WebGPU does,
 /// adds no pipelines.

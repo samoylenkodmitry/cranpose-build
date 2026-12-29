@@ -85,8 +85,8 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
     // record, it leaves its first screen's records in a global, and on WebGL
     // the stages it built them with. On its own backend it draws on WebGPU
     // (5) at a desktop's viewport and on WebGL (4) at the phone's, as on a
-    // Chrome without WebGPU. The plain desktop's screen has a pixel for each of
-    // the page.
+    // Chrome without WebGPU. The last number tells a dense screen (3) from a plain
+    // one (2).
     fs::write(
         root.path().join("index.html"),
         "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><script>\
@@ -175,7 +175,9 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     };
     fs::write(
         site.join("index.html"),
-        page("if (!location.search) globalThis.made = { z: 1.50, a: innerWidth };"),
+        page(
+            "if (!location.search) globalThis.made = { z: 1.50, a: innerWidth * devicePixelRatio };",
+        ),
     )?;
     let record = || web::record_first_screen_work(&site, "index.html", Some(&recorder), &cancel);
     let screens = record()?
@@ -185,7 +187,7 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     assert_eq!(screens.embed(&pkg)?, "first_screen_webgpu.json");
     assert_eq!(
         fs::read_to_string(pkg.join("first_screen_webgpu.json"))?,
-        r#"[{"z":1.5,"a":412},{"z":1.5,"a":1280},{"z":1.5,"a":1920}]"#,
+        r#"[{"z":1.5,"a":1081.5},{"z":1.5,"a":2560},{"z":1.5,"a":1920}]"#,
         "each viewport's record with its own order of keys"
     );
     assert_eq!(fs::read_to_string(&script)?, "let screens = 3;\n");

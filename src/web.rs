@@ -214,9 +214,9 @@ struct Viewport {
     user_agent: Option<&'static str>,
 }
 
-/// A phone's viewport, with its user agent, and the windows of a dense desktop
-/// screen and of a plain one. An app may draw with other pipelines where a pixel
-/// of the page is one of the screen.
+/// A phone's viewport, with its user agent, and a desktop's window on a dense
+/// screen and on a plain one. An app may smooth its edges with other pipelines on
+/// a plain screen. The density of 1.5 is nearest to those from 1 to 1.7.
 const VIEWPORTS: [Viewport; 3] = [
     Viewport {
         width: 412,
@@ -235,9 +235,9 @@ const VIEWPORTS: [Viewport; 3] = [
         user_agent: None,
     },
     Viewport {
-        width: 1920,
-        height: 1080,
-        scale: 1.0,
+        width: 1280,
+        height: 800,
+        scale: 1.5,
         mobile: false,
         user_agent: None,
     },
@@ -293,9 +293,10 @@ pub fn record_first_screen(
             let (set, listed) = browser.first_screen()?;
             let recorded = sets.contains(&set);
             log(&format!(
-                "First screen at {}x{} on {backend}: {} bytes of pipeline records{}, {} WebGL stages",
+                "First screen at {}x{}, density {}, on {backend}: {} bytes of pipeline records{}, {} WebGL stages",
                 viewport.width,
                 viewport.height,
+                viewport.scale,
                 set.len(),
                 if recorded { ", recorded already" } else { "" },
                 listed.len()

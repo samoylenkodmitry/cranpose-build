@@ -84,8 +84,9 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
     // A page that answers the recorder as a Cranpose page does: when asked to
     // record, it leaves its first screen's records in a global, and on WebGL
     // the stages it built them with. On its own backend it draws on WebGPU
-    // (5) at the desktop's viewport and on WebGL (4) at the phone's, as on a
-    // Chrome without WebGPU.
+    // (5) at a desktop's viewport and on WebGL (4) at the phone's, as on a
+    // Chrome without WebGPU. The last number tells a dense screen (3) from a plain
+    // one (2).
     fs::write(
         root.path().join("index.html"),
         "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><script>\
@@ -93,7 +94,7 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
            const desktop = innerWidth > 800;\
            const backend = location.search === '?backend=gl' || !desktop ? 4 : 5;\
            if (backend === 4) globalThis.__cranposeFirstScreenStages = desktop ? 'shape|vs|fs|WIDE=1\\nblit|vs|fs|\\n' : 'blit|vs|fs|\\n';\
-           setTimeout(() => { globalThis.__cranposeFirstScreenPipelines = new Uint8Array([7, backend, desktop ? 2 : 1]); }, 50);\
+           setTimeout(() => { globalThis.__cranposeFirstScreenPipelines = new Uint8Array([7, backend, desktop ? 1 + devicePixelRatio : 1]); }, 50);\
          }</script>",
     )?;
     let mut lines = Vec::new();
@@ -105,15 +106,15 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
     )?;
     assert_eq!(
         first_screen.pipelines,
-        [7, 4, 1, 7, 4, 2, 7, 5, 2],
-        "a phone's set once, then a desktop's on WebGL and on WebGPU"
+        [7, 4, 1, 7, 4, 3, 7, 5, 3, 7, 4, 2, 7, 5, 2],
+        "a phone's set once, then each desktop's on WebGL and on WebGPU"
     );
     assert_eq!(
         first_screen.stage_list(),
         "blit|vs|fs|\nshape|vs|fs|WIDE=1\n",
         "the WebGL stages of every run, each once"
     );
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines.len(), 6);
     Ok(())
 }
 
@@ -174,7 +175,9 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     };
     fs::write(
         site.join("index.html"),
-        page("if (!location.search) globalThis.made = { z: 1.50, a: innerWidth };"),
+        page(
+            "if (!location.search) globalThis.made = { z: 1.50, a: innerWidth * devicePixelRatio };",
+        ),
     )?;
     let record = || web::record_first_screen_work(&site, "index.html", Some(&recorder), &cancel);
     let screens = record()?
@@ -184,10 +187,10 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     assert_eq!(screens.embed(&pkg)?, "first_screen_webgpu.json");
     assert_eq!(
         fs::read_to_string(pkg.join("first_screen_webgpu.json"))?,
-        r#"[{"z":1.5,"a":412},{"z":1.5,"a":1280}]"#,
+        r#"[{"z":1.5,"a":1081.5},{"z":1.5,"a":2560},{"z":1.5,"a":2049}]"#,
         "each viewport's record with its own order of keys"
     );
-    assert_eq!(fs::read_to_string(&script)?, "let screens = 2;\n");
+    assert_eq!(fs::read_to_string(&script)?, "let screens = 3;\n");
     assert!(
         screens.embed(&pkg).is_err(),
         "a page without the line reads no file"

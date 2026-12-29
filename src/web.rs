@@ -214,8 +214,12 @@ struct Viewport {
     user_agent: Option<&'static str>,
 }
 
-/// A phone's viewport, with its user agent, and a desktop window's.
-const VIEWPORTS: [Viewport; 2] = [
+/// A phone's viewport, with its user agent, and a desktop's window on a dense
+/// screen and on a plain one. An app may smooth its edges with other pipelines on
+/// a plain screen. The density of 1.5 is nearest to those from 1 to 1.7.
+/// Each run has a size of its own: an app and the script of its page pick the
+/// framework's pipelines by size alone.
+const VIEWPORTS: [Viewport; 3] = [
     Viewport {
         width: 412,
         height: 915,
@@ -229,6 +233,13 @@ const VIEWPORTS: [Viewport; 2] = [
         width: 1280,
         height: 800,
         scale: 2.0,
+        mobile: false,
+        user_agent: None,
+    },
+    Viewport {
+        width: 1366,
+        height: 768,
+        scale: 1.5,
         mobile: false,
         user_agent: None,
     },
@@ -258,8 +269,8 @@ impl FirstScreen {
     }
 }
 
-/// Opens `page` of the site in `root` in headless Chrome at a phone's and a
-/// desktop's viewport, on WebGL and on the backend the page picks itself,
+/// Opens `page` of the site in `root` in headless Chrome at a phone's and
+/// two desktops' viewports, on WebGL and on the backend the page picks itself,
 /// and returns the first screens it recorded. A run that records the
 /// pipelines an earlier one did, as one on a Chrome without WebGPU does,
 /// adds no pipelines.
@@ -284,9 +295,10 @@ pub fn record_first_screen(
             let (set, listed) = browser.first_screen()?;
             let recorded = sets.contains(&set);
             log(&format!(
-                "First screen at {}x{} on {backend}: {} bytes of pipeline records{}, {} WebGL stages",
+                "First screen at {}x{}, density {}, on {backend}: {} bytes of pipeline records{}, {} WebGL stages",
                 viewport.width,
                 viewport.height,
+                viewport.scale,
                 set.len(),
                 if recorded { ", recorded already" } else { "" },
                 listed.len()

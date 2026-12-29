@@ -187,10 +187,10 @@ with it and `renderer-wgpu`, without its default features, unless `targets.web`
 sets them. The package directory holds the HTML page (`web.index`) that loads
 `pkg/`.
 
-A release build then opens the built page in headless Chrome, at a phone's and a
-desktop's viewport, on WebGL and on WebGPU where Chrome has it, records the
-render pipelines its first screen draws with, and builds the module again with
-them embedded (`CRANPOSE_FIRST_SCREEN_PIPELINES`). The page builds those
+A release build then opens the built page in headless Chrome, at a phone's, a
+dense desktop's and a plain desktop's viewport, on WebGL and on WebGPU where
+Chrome has it, records the render pipelines its first screen draws with, and
+builds the module again with them embedded (`CRANPOSE_FIRST_SCREEN_PIPELINES`). The page builds those
 pipelines as it starts, so the browser compiles them while the page composes its
 first screen instead of during its first frame.
 The build then writes `pkg/first_screen_glsl.txt`, the exact GLSL of the first
@@ -199,6 +199,8 @@ build takes that program from the Cranpose packages of the app's own web build,
 so its shaders are the page's. The program builds once into
 `<target-dir>/cranpose-web/glsl-writer`. A page on WebGL fetches the file as it
 loads and compiles each program of its first screen from that GLSL.
+A page of Cranpose 0.36 or later has the app's own shaders in both files of its
+first screen, as far as its first whole picture draws with them.
 The build then opens the page once more at each viewport, on WebGL and on WebGPU.
 Where the page drew on WebGPU, the build writes
 `pkg/first_screen_webgpu.json`: the shaders, the layouts and the pipelines

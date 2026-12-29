@@ -19,10 +19,10 @@ pub fn zig_directory() -> PathBuf {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(true)
-        .timeout_global(Some(Duration::from_secs(300)))
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(10)))
-        .timeout_recv_body(Some(Duration::from_secs(120)))
+        // The whole archive, about 50 MB, over a slow connection.
+        .timeout_recv_body(Some(Duration::from_secs(1800)))
         .build()
         .into()
 }

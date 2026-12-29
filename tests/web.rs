@@ -401,6 +401,51 @@ fn the_glsl_writer_is_the_one_the_web_build_resolves() -> Result<()> {
     Ok(())
 }
 
+/// Cargo takes the sources of a Git dependency for ones that never change. Old
+/// times on the files of the second revision stand for that here.
+#[test]
+fn the_glsl_writer_of_another_revision_builds_anew() -> Result<()> {
+    let root = tempfile::Builder::new()
+        .prefix("cranpose glsl ")
+        .tempdir()?;
+    let cancel = Cancellation::default();
+    let web_build: Vec<String> = ["--offline", "--no-default-features", "--features", "web"]
+        .map(String::from)
+        .into();
+    let stages = root.path().join("stages.txt");
+    fs::write(&stages, "blit|vs|fs|\n")?;
+    let out = root.path().join("first_screen_glsl.txt");
+    for revision in ["old", "new"] {
+        let app = root.path().join(revision);
+        fs::create_dir_all(&app)?;
+        glsl_writer_fixture(&app)?;
+        let source = app.join("shader precompile/src/bin/cranpose-first-screen-glsl.rs");
+        let text = fs::read_to_string(&source)?.replace("stages\"", &format!("{revision}\""));
+        fs::write(&source, text)?;
+        for file in [
+            source,
+            app.join("shader precompile/src/lib.rs"),
+            app.join("shader precompile/Cargo.toml"),
+        ] {
+            fs::File::options()
+                .write(true)
+                .open(file)?
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))?;
+        }
+        web::GlslWriter::find(&app.join("Cargo.toml"), &web_build, &cancel)?
+            .expect("the web build resolves the writer")
+            .write(
+                &stages,
+                &out,
+                &root.path().join("glsl-writer"),
+                &cancel,
+                |_| {},
+            )?;
+        assert_eq!(fs::read_to_string(&out)?, format!("1 {revision}"));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_page_with_its_glsl_file_fetches_it_ahead_of_the_module() -> Result<()> {
     let root = tempfile::Builder::new().prefix("cranpose pkg ").tempdir()?;

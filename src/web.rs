@@ -541,9 +541,28 @@ impl GlslWriter {
             }))
     }
 
+    /// Empties `target_dir` when the program of another manifest built into it.
+    /// Cargo never looks for changes in the files of its home. It would keep
+    /// the shaders of the last Cranpose revision, whose file the page refuses.
+    fn take_target_dir(&self, target_dir: &Path) -> Result<()> {
+        let owner = target_dir.join("manifest-path.txt");
+        let manifest = self.manifest.to_string_lossy();
+        if fs::read_to_string(&owner).is_ok_and(|last| last == manifest) {
+            return Ok(());
+        }
+        if target_dir.exists() {
+            fs::remove_dir_all(target_dir)
+                .with_context(|| format!("Could not empty {}", target_dir.display()))?;
+        }
+        fs::create_dir_all(target_dir)?;
+        fs::write(&owner, manifest.as_bytes())
+            .with_context(|| format!("Could not write {}", owner.display()))
+    }
+
     /// Writes `out` from `stages`, a file of the stages a line each. The
     /// program builds into `target_dir` with the lock file of its own
-    /// workspace, the one its Cranpose version was released with.
+    /// workspace, the one its Cranpose version was released with. The directory
+    /// belongs to the program: a program from another place empties it first.
     pub fn write(
         &self,
         stages: &Path,
@@ -552,6 +571,7 @@ impl GlslWriter {
         cancel: &Cancellation,
         log: impl FnMut(&str),
     ) -> Result<()> {
+        self.take_target_dir(target_dir)?;
         let mut command = Command::new(tools::tool("cargo")?);
         command
             .args(["run", "--locked", "--manifest-path"])

@@ -217,6 +217,8 @@ struct Viewport {
 /// A phone's viewport, with its user agent, and a desktop's window on a dense
 /// screen and on a plain one. An app may smooth its edges with other pipelines on
 /// a plain screen. The density of 1.5 is nearest to those from 1 to 1.7.
+/// Each run has a size of its own: an app and the script of its page pick the
+/// framework's pipelines by size alone.
 const VIEWPORTS: [Viewport; 3] = [
     Viewport {
         width: 412,
@@ -235,8 +237,8 @@ const VIEWPORTS: [Viewport; 3] = [
         user_agent: None,
     },
     Viewport {
-        width: 1280,
-        height: 800,
+        width: 1366,
+        height: 768,
         scale: 1.5,
         mobile: false,
         user_agent: None,

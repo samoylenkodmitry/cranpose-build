@@ -187,7 +187,7 @@ fn a_page_gets_what_its_first_screens_create_on_webgpu() -> Result<()> {
     assert_eq!(screens.embed(&pkg)?, "first_screen_webgpu.json");
     assert_eq!(
         fs::read_to_string(pkg.join("first_screen_webgpu.json"))?,
-        r#"[{"z":1.5,"a":1081.5},{"z":1.5,"a":2560},{"z":1.5,"a":1920}]"#,
+        r#"[{"z":1.5,"a":1081.5},{"z":1.5,"a":2560},{"z":1.5,"a":2049}]"#,
         "each viewport's record with its own order of keys"
     );
     assert_eq!(fs::read_to_string(&script)?, "let screens = 3;\n");

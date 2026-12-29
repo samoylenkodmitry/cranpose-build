@@ -455,13 +455,18 @@ fn dev_reports_a_failing_compiler_without_panicking() -> Result<()> {
         !status.success(),
         "a failing compiler must fail the runner: {status}"
     );
+    // The runner can end before its last lines are read.
+    wait_until(
+        &running.stderr,
+        Duration::from_secs(60),
+        "compiler failure message",
+        |lines| {
+            lines
+                .iter()
+                .any(|line| line.contains("development compiler exited"))
+        },
+    )?;
     let stderr = running.stderr.lock().expect("stderr");
-    ensure!(
-        stderr
-            .iter()
-            .any(|line| line.contains("development compiler exited")),
-        "missing compiler failure message: {stderr:?}"
-    );
     ensure!(
         stderr.iter().all(|line| !line.contains("panicked")),
         "the runner must report the failure instead of panicking: {stderr:?}"

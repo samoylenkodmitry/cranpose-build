@@ -245,8 +245,10 @@ const VIEWPORTS: [Viewport; 3] = [
     },
 ];
 
-/// How long a page may take to record its first screen.
-const RECORD_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a page may take to record its first screen. A build machine without
+/// a GPU draws the page on its CPU: the showcase's heavy shaders then compile
+/// for 13 s on an idle machine, and for longer than a minute on a busy one.
+const RECORD_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// What a page's first screen drew with, as its recording runs left it.
 #[derive(Debug)]

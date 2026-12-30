@@ -169,7 +169,10 @@ fn apply_shader_env(
     request: &Request,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<()> {
-    if request.strict_shaders {
+    // The renderer's build knows the shaders of the framework and of a native
+    // app's manifest. A web app's own shaders are in the record of its first
+    // screen, so `embed_first_screen` does the strict check of a page.
+    if request.strict_shaders && request.platform != Platform::Web {
         environment.insert("CRANPOSE_STRICT_SHADERS".into(), "1".into());
     }
     let records = resolve_pipeline_records(project, request)?;
@@ -532,6 +535,9 @@ fn embed_first_screen(
     });
     if let Err(error) = write_first_screen_work(project, plan, cancel, emit) {
         cancel.check()?;
+        if request.strict_shaders {
+            return Err(error.context("Strict shader record failed for web release"));
+        }
         emit(Event::Log {
             text: format!(
                 "What the first screen runs was not recorded ({error:#}); the page starts WebGPU with its module and compiles the module as it is."

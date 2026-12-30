@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use cranpose_build::{Cancellation, Host, Request, engine, github, tools};
+use cranpose_build::{Cancellation, Host, Platform, Request, engine, github, tools};
 use std::{fs, path::Path, process::Command};
 
 fn fixture_with_env_dump(out_file: &Path) -> Result<tempfile::TempDir> {
@@ -92,6 +92,19 @@ fn strict_shaders_and_merged_pipeline_records_handle_spaces() -> Result<()> {
     let _artifact = engine::build(&request, &cancel, |_| {})?;
     let captured = fs::read(&dump_file)?;
     assert_eq!(captured, b"strict=1\nREC1\x01\x02REC2\x03\x04");
+    Ok(())
+}
+
+#[test]
+fn a_strict_web_build_leaves_the_apps_own_shaders_to_the_record_of_its_page() -> Result<()> {
+    let dump_dir = tempfile::tempdir()?;
+    let root = fixture_with_env_dump(&dump_dir.path().join("dump.bin"))?;
+    fs::write(root.path().join("src/lib.rs"), "pub fn start() {}\n")?;
+    let mut request = Request::new(root.path().join("Cargo.toml"), Platform::Web);
+    request.release = true;
+    request.strict_shaders = true;
+    let plan = engine::plan(&request, &Cancellation::default())?;
+    assert!(!plan.environment.contains_key("CRANPOSE_STRICT_SHADERS"));
     Ok(())
 }
 

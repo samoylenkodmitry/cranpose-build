@@ -593,6 +593,8 @@ struct Browser {
     child: Child,
     socket: WebSocket<MaybeTlsStream<TcpStream>>,
     next_id: u64,
+    /// The last error that the page wrote to its console or threw.
+    page_error: Option<String>,
     _profile: tempfile::TempDir,
 }
 
@@ -611,6 +613,9 @@ impl Browser {
                 // keyring and never loads a page.
                 "--password-store=basic",
                 "--use-mock-keychain",
+                // Without it Chrome 159 and later has no WebGL on a machine
+                // without a GPU, as most build machines are.
+                "--enable-unsafe-swiftshader",
             ])
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg(format!(
@@ -635,6 +640,7 @@ impl Browser {
             child,
             socket,
             next_id: 0,
+            page_error: None,
             _profile: profile,
         };
         browser.call("Page.enable", json!({}))?;
@@ -655,6 +661,9 @@ impl Browser {
             };
             let message: Value = serde_json::from_str(text.as_str())?;
             if message["id"].as_u64() != Some(id) {
+                if let Some(error) = page_error(&message) {
+                    self.page_error = Some(error);
+                }
                 continue;
             }
             if let Some(error) = message.get("error") {
@@ -718,11 +727,17 @@ impl Browser {
             != Value::Bool(true)
         {
             cancel.check()?;
-            ensure!(
-                started.elapsed() < RECORD_TIMEOUT,
-                "The page left no first screen within {} s; is it a Cranpose page?",
-                RECORD_TIMEOUT.as_secs()
-            );
+            if started.elapsed() >= RECORD_TIMEOUT {
+                let waited = RECORD_TIMEOUT.as_secs();
+                match &self.page_error {
+                    Some(error) => bail!(
+                        "The page left no first screen within {waited} s. Its last error: {error}"
+                    ),
+                    None => bail!(
+                        "The page left no first screen within {waited} s; is it a Cranpose page?"
+                    ),
+                }
+            }
             thread::sleep(Duration::from_millis(100));
         }
         Ok(())
@@ -754,6 +769,28 @@ impl Browser {
             .collect();
         Ok((pipelines, stages))
     }
+}
+
+/// The text of the error that `event`, a DevTools event, tells of: one that the
+/// page wrote to its console or threw.
+fn page_error(event: &Value) -> Option<String> {
+    let params = &event["params"];
+    let text = match event["method"].as_str()? {
+        "Runtime.consoleAPICalled" if params["type"] == "error" => {
+            let argument = &params["args"][0];
+            argument["value"]
+                .as_str()
+                .or_else(|| argument["description"].as_str())?
+        }
+        "Runtime.exceptionThrown" => {
+            let details = &params["exceptionDetails"];
+            details["exception"]["description"]
+                .as_str()
+                .or_else(|| details["text"].as_str())?
+        }
+        _ => return None,
+    };
+    Some(text.chars().take(400).collect())
 }
 
 /// The DevTools socket of the page Chrome `child` opened, once its profile

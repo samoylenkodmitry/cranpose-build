@@ -83,14 +83,15 @@ fn the_recorder_takes_the_first_screen_a_page_leaves_at_each_viewport() -> Resul
         .tempdir()?;
     // A page that answers the recorder as a Cranpose page does: when asked to
     // record, it leaves its first screen's records in a global, and on WebGL
-    // the stages it built them with. On its own backend it draws on WebGPU
-    // (5) at a desktop's viewport and on WebGL (4) at the phone's, as on a
-    // Chrome without WebGPU. The last number tells a dense screen (3) from a plain
-    // one (2).
+    // the stages it built them with. It needs WebGL 2 as such a page does, on a
+    // machine without a GPU too. On its own backend it draws on WebGPU (5) at a
+    // desktop's viewport and on WebGL (4) at the phone's, as on a Chrome without
+    // WebGPU. The last number tells a dense screen (3) from a plain one (2).
     fs::write(
         root.path().join("index.html"),
         "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><script>\
-         if (globalThis.__cranposeRecordFirstScreen) {\
+         if (!document.createElement('canvas').getContext('webgl2')) console.error('no WebGL 2');\
+         else if (globalThis.__cranposeRecordFirstScreen) {\
            const desktop = innerWidth > 800;\
            const backend = location.search === '?backend=gl' || !desktop ? 4 : 5;\
            if (backend === 4) globalThis.__cranposeFirstScreenStages = desktop ? 'shape|vs|fs|WIDE=1\\nblit|vs|fs|\\n' : 'blit|vs|fs|\\n';\

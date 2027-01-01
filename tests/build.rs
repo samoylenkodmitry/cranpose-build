@@ -331,3 +331,144 @@ fn an_ios_app_keeps_the_frame_rate_its_plist_chooses() -> Result<()> {
     );
     Ok(())
 }
+
+/// A Linux x64 release build leaves the unwind tables out of its program.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod linux_release {
+    use super::fixture;
+    use anyhow::{Context, Result};
+    use cranpose_build::{Artifact, Cancellation, Platform, Request, engine};
+    use object::{Object, ObjectSection};
+    use std::{
+        fs,
+        path::Path,
+        process::{Command, Output},
+    };
+
+    const ABORTS_AND_STRIPS: &str = "\n[profile.release]\npanic='abort'\nstrip=true\n";
+
+    fn append(root: &Path, text: &str) -> Result<()> {
+        let manifest = root.join("Cargo.toml");
+        let before = fs::read_to_string(&manifest)?;
+        Ok(fs::write(manifest, before + text)?)
+    }
+
+    fn build(root: &Path) -> Result<Artifact> {
+        let mut request = Request::new(root.join("Cargo.toml"), Platform::Linux);
+        request.release = true;
+        request.offline = true;
+        engine::build(&request, &Cancellation::default(), |_| {})
+    }
+
+    fn executable(artifact: &Artifact) -> Result<&Path> {
+        artifact.executable.as_deref().context("An executable")
+    }
+
+    fn keeps_tables(artifact: &Artifact) -> Result<bool> {
+        let bytes = fs::read(executable(artifact)?)?;
+        let file = object::File::parse(&*bytes)?;
+        Ok(file
+            .sections()
+            .any(|section| section.name() == Ok(".eh_frame") && section.size() > 0))
+    }
+
+    fn launch(artifact: &Artifact) -> Result<Output> {
+        Command::new(executable(artifact)?)
+            .output()
+            .context("Launch the fixture")
+    }
+
+    #[test]
+    fn a_stripped_program_that_aborts_has_no_unwind_tables() -> Result<()> {
+        let root = fixture()?;
+        append(root.path(), ABORTS_AND_STRIPS)?;
+        fs::write(
+            root.path().join("src/main.rs"),
+            "fn main(){println!(\"fixture launched\"); let list: Vec<u8> = Vec::new(); \
+             println!(\"{}\", list[std::env::args().count()]);}\n",
+        )?;
+        let artifact = build(root.path())?;
+        assert!(!keeps_tables(&artifact)?);
+        let output = launch(&artifact)?;
+        assert!(String::from_utf8_lossy(&output.stdout).contains("fixture launched"));
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(message.contains("src/main.rs:1:"), "{message}");
+        assert!(message.contains("index out of bounds"), "{message}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_that_catches_panics_keeps_its_tables() -> Result<()> {
+        let root = fixture()?;
+        append(root.path(), "\n[profile.release]\nstrip=true\n")?;
+        fs::write(
+            root.path().join("src/main.rs"),
+            "fn main(){let caught = std::panic::catch_unwind(|| panic!(\"thrown\")); \
+             println!(\"caught {}\", caught.is_err());}\n",
+        )?;
+        let artifact = build(root.path())?;
+        assert!(keeps_tables(&artifact)?);
+        assert_eq!(launch(&artifact)?.stdout, b"caught true\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_with_its_symbols_keeps_its_tables() -> Result<()> {
+        let root = fixture()?;
+        append(root.path(), "\n[profile.release]\npanic='abort'\n")?;
+        assert!(keeps_tables(&build(root.path())?)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_whose_cpp_code_catches_exceptions_keeps_its_tables() -> Result<()> {
+        let root = fixture()?;
+        append(root.path(), ABORTS_AND_STRIPS)?;
+        fs::write(
+            root.path().join("catches.cpp"),
+            "#include <stdexcept>\n\
+             static int inner(int x){ if (x > 0) throw std::runtime_error(\"thrown\"); return x; }\n\
+             extern \"C\" int catches(int x){ try { return inner(x); } \
+             catch (const std::exception&) { return 42; } }\n",
+        )?;
+        fs::write(
+            root.path().join("build.rs"),
+            "use std::process::Command;\n\
+             fn main(){\n\
+             let out = std::env::var(\"OUT_DIR\").unwrap();\n\
+             let object = format!(\"{out}/catches.o\");\n\
+             assert!(Command::new(\"c++\").args([\"-O2\", \"-fPIC\", \"-c\", \"catches.cpp\", \"-o\", &object]).status().unwrap().success());\n\
+             assert!(Command::new(\"ar\").args([\"rcs\", &format!(\"{out}/libcatches.a\"), &object]).status().unwrap().success());\n\
+             println!(\"cargo:rustc-link-search={out}\");\n\
+             println!(\"cargo:rustc-link-lib=static=catches\");\n\
+             println!(\"cargo:rustc-link-lib=stdc++\");\n\
+             }\n",
+        )?;
+        fs::write(
+            root.path().join("src/main.rs"),
+            "unsafe extern \"C\" { safe fn catches(x: i32) -> i32; }\n\
+             fn main(){println!(\"{}\", catches(std::env::args().count() as i32));}\n",
+        )?;
+        for _ in 0..2 {
+            let artifact = build(root.path())?;
+            assert!(keeps_tables(&artifact)?);
+            assert_eq!(launch(&artifact)?.stdout, b"42\n");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_linker_of_the_projects_own_links_as_before() -> Result<()> {
+        let root = fixture()?;
+        append(root.path(), ABORTS_AND_STRIPS)?;
+        fs::create_dir(root.path().join(".cargo"))?;
+        fs::write(
+            root.path().join(".cargo/config.toml"),
+            "[build]\nrustflags=['-Clink-arg=-fuse-ld=bfd']\n",
+        )?;
+        let artifact = build(root.path())?;
+        assert!(keeps_tables(&artifact)?);
+        assert_eq!(launch(&artifact)?.stdout, b"fixture launched\n");
+        Ok(())
+    }
+}

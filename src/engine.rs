@@ -2,7 +2,7 @@ use crate::{
     Cancellation, Host, Platform, Request,
     early_request::{FIRST_SCREEN_GLSL, FIRST_SCREEN_WEBGPU},
     first_screen_code::MarkedModule,
-    process,
+    linux_link, process,
     project::Project,
     tools,
     web::record_first_screen_work,
@@ -83,6 +83,9 @@ pub struct Plan {
     pub directory: PathBuf,
     pub program: String,
     pub arguments: Vec<String>,
+    /// What the application's last link gets besides, one linker argument each.
+    #[serde(default)]
+    pub link_arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
     pub expected_binary: Option<PathBuf>,
     pub output_directory: PathBuf,
@@ -250,6 +253,7 @@ fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
             backend: backend.into(),
             program: "java".into(),
             arguments,
+            link_arguments: Vec::new(),
             directory,
             environment,
             expected_binary: None,
@@ -301,6 +305,7 @@ fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
     if !features.is_empty() {
         arguments.extend(["--features".into(), features.join(",")]);
     }
+    let link_arguments = linux_link::arguments(project, request, backend, &binary, &target.env)?;
     let filename = if request.platform.os() == "windows" {
         format!("{binary}.exe")
     } else {
@@ -342,6 +347,7 @@ fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
         backend: backend.into(),
         program: backend.into(),
         arguments,
+        link_arguments,
         directory: project.root.clone(),
         environment,
         expected_binary: Some(expected_binary),
@@ -404,6 +410,7 @@ fn web_plan(
         backend: "wasm-pack".into(),
         program: "wasm-pack".into(),
         arguments,
+        link_arguments: Vec::new(),
         directory: project.root.clone(),
         environment,
         expected_binary: Some(pkg),
@@ -697,7 +704,7 @@ pub fn build(
         message: "Inspecting project".into(),
     });
     let project = Project::load(request, cancel)?;
-    let plan = make_plan(&project, request)?;
+    let mut plan = make_plan(&project, request)?;
     let supplied_records = write_supplied_pipeline_records(&project, request)?;
     if request.platform == Platform::Web {
         // The files of an earlier build's first screen do not belong to this
@@ -719,24 +726,21 @@ pub fn build(
         cancel,
         &mut emit,
     )?;
-    let mut command = Command::new(tools::tool(&plan.program)?);
-    command
-        .args(&plan.arguments)
-        .current_dir(&plan.directory)
-        .envs(&plan.environment);
-    if let Some(manifest) = &manifest_file {
-        command.env("CRANPOSE_SHADER_MANIFEST", manifest);
-    }
-    tools::apply_environment(&mut command)?;
-    if request.offline {
-        command.env("CARGO_NET_OFFLINE", "true");
-    }
     emit(Event::Stage {
         message: format!("Building {} with {}", request.platform.name(), plan.backend),
     });
-    process::execute(command, Duration::from_secs(7200), cancel, |text| {
-        emit(Event::Log { text: text.into() })
-    })?;
+    if !plan.link_arguments.is_empty() {
+        linux_link::write_script(&project)?;
+    }
+    let compiled = compile(request, &plan, manifest_file.as_deref(), cancel, &mut emit)?;
+    if let Compiled::NeedsUnwindTables = compiled {
+        linux_link::keep_unwind_tables(&project, &project.binary(request)?)?;
+        plan = make_plan(&project, request)?;
+        emit(Event::Stage {
+            message: "Linking again: native code catches exceptions".into(),
+        });
+        compile(request, &plan, manifest_file.as_deref(), cancel, &mut emit)?;
+    }
     cancel.check()?;
     if request.platform == Platform::Web && request.release {
         embed_first_screen(
@@ -801,6 +805,50 @@ pub fn build(
         elapsed_ms: start.elapsed().as_millis(),
     });
     Ok(artifact)
+}
+
+enum Compiled {
+    Done,
+    /// The link refused to leave out the unwind tables.
+    NeedsUnwindTables,
+}
+
+/// Runs the plan's compiler.
+fn compile(
+    request: &Request,
+    plan: &Plan,
+    shader_manifest: Option<&Path>,
+    cancel: &Cancellation,
+    emit: &mut impl FnMut(Event),
+) -> Result<Compiled> {
+    let mut command = Command::new(tools::tool(&plan.program)?);
+    if plan.link_arguments.is_empty() {
+        command.args(&plan.arguments);
+    } else {
+        // `cargo rustc` gives its last arguments to the application alone, so
+        // the dependencies keep the files of earlier builds.
+        command.arg("rustc").args(&plan.arguments[1..]).arg("--");
+        for argument in &plan.link_arguments {
+            command.arg(format!("-Clink-arg={argument}"));
+        }
+    }
+    command.current_dir(&plan.directory).envs(&plan.environment);
+    if let Some(manifest) = shader_manifest {
+        command.env("CRANPOSE_SHADER_MANIFEST", manifest);
+    }
+    tools::apply_environment(&mut command)?;
+    if request.offline {
+        command.env("CARGO_NET_OFFLINE", "true");
+    }
+    let mut log = String::new();
+    let result = process::execute(command, Duration::from_secs(7200), cancel, |text| {
+        log.push_str(text);
+        emit(Event::Log { text: text.into() })
+    });
+    if result.is_err() && linux_link::refused(&log) {
+        return Ok(Compiled::NeedsUnwindTables);
+    }
+    result.map(|()| Compiled::Done)
 }
 
 fn stage_metal_binary_archives(project: &Project, resources: &Path) -> Result<()> {

@@ -31,6 +31,14 @@ cranpose-build dev --manifest-path /path/to/app/Cargo.toml
 | iOS devices / simulators | Cargo and Xcode on macOS, or a GitHub macOS runner with `--on github` | `.app` and device `.ipa`; Xcode device/simulator install and launch on macOS; xtool device install elsewhere |
 | Web | wasm-pack; headless Chrome or Chromium records a release build's first screen | A page directory with the HTML page, `pkg/` and assets; `run` serves it on this computer and opens the default browser |
 
+A Linux x64 release build leaves the unwind tables out of a program whose
+`[profile.release]` sets `panic = "abort"` and `strip = true`. It also keeps one
+copy of equal functions and packs the relocations. Together they make the
+benchmark application of Cranpose 13.5 % smaller (15.3 MB instead of 17.6 MB).
+A program keeps its tables if its C++ code catches exceptions or if its project
+chooses a linker. The relocations are packed on a computer with glibc 2.36 or
+newer, and the program then needs glibc 2.36.
+
 Foreign applications still need their OS, VM or device to run. The iOS simulator
 runs only on macOS. Apple SDKs are not redistributed. Native dependencies
 may require a target sysroot: `doctor` checks base tools, while compilation reports

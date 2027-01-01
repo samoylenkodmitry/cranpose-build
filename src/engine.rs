@@ -674,7 +674,11 @@ fn collect_shader_manifest(
         .envs(&plan.environment)
         .env_remove("RUSTFLAGS")
         .env_remove("CRANPOSE_SHADER_MANIFEST")
-        .env("CARGO_ENCODED_RUSTFLAGS", encoded_flags);
+        .env("CARGO_ENCODED_RUSTFLAGS", encoded_flags)
+        // Nothing runs this program: the scan reads the shaders out of it.
+        .env("CARGO_PROFILE_RELEASE_LTO", "off")
+        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "0")
+        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "256");
     tools::apply_environment(&mut command)?;
     if request.offline {
         command.env("CARGO_NET_OFFLINE", "true");

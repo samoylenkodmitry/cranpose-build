@@ -15,6 +15,28 @@ fn encode_record(source: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The statics that `include_wgsl!` leaves for a scan to read.
+fn record_items(records: &[(&str, Vec<u8>)]) -> String {
+    let section_attr = "\
+#[allow(unexpected_cfgs)]\n\
+const _: () = {\n\
+    #[cfg(cranpose_shader_inventory)]\n\
+    #[cfg_attr(any(target_os = \"macos\", target_os = \"ios\"), unsafe(link_section = \"__DATA,cranpose_wgsl\"))]\n\
+    #[cfg_attr(any(windows, target_os = \"uefi\"), unsafe(link_section = \".cpwgsl\"))]\n\
+    #[cfg_attr(not(any(target_os = \"macos\", target_os = \"ios\", windows, target_os = \"uefi\")), unsafe(link_section = \".cranpose_wgsl\"))]\n\
+    #[used]\n";
+    records
+        .iter()
+        .map(|(ident, bytes)| {
+            format!(
+                "{section_attr}    static {ident}: [u8; {}] = {:?};\n}};\n",
+                bytes.len(),
+                bytes
+            )
+        })
+        .collect()
+}
+
 fn write_fixture(
     root: &Path,
     with_cranpose_dep: bool,
@@ -58,22 +80,7 @@ fn write_fixture(
             log_file, manifest_copy
         ),
     )?;
-    let section_attr = "\
-#[allow(unexpected_cfgs)]\n\
-const _: () = {\n\
-    #[cfg(cranpose_shader_inventory)]\n\
-    #[cfg_attr(any(target_os = \"macos\", target_os = \"ios\"), unsafe(link_section = \"__DATA,cranpose_wgsl\"))]\n\
-    #[cfg_attr(any(windows, target_os = \"uefi\"), unsafe(link_section = \".cpwgsl\"))]\n\
-    #[cfg_attr(not(any(target_os = \"macos\", target_os = \"ios\", windows, target_os = \"uefi\")), unsafe(link_section = \".cranpose_wgsl\"))]\n\
-    #[used]\n";
-    let mut main_rs = String::new();
-    for (ident, bytes) in records {
-        main_rs.push_str(&format!(
-            "{section_attr}    static {ident}: [u8; {}] = {:?};\n}};\n",
-            bytes.len(),
-            bytes
-        ));
-    }
+    let mut main_rs = record_items(records);
     main_rs.push_str("fn main() {}\n");
     fs::write(root.join("src/main.rs"), main_rs)?;
     let status = Command::new(tools::tool("cargo")?)
@@ -177,5 +184,40 @@ fn plain_crate_release_build_skips_inventory_pass() -> Result<()> {
     let _artifact = engine::build(&request, &Cancellation::default(), |_| {})?;
     assert_eq!(fs::read_to_string(&log_file)?, "pass:false\n");
     assert!(!manifest_copy.exists());
+    Ok(())
+}
+
+#[test]
+fn a_release_build_finds_the_shaders_in_the_modules_of_a_library() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let manifest_copy = root.path().join("seen.json");
+    write_fixture(
+        root.path(),
+        true,
+        &root.path().join("passes.log"),
+        &manifest_copy,
+        &[],
+    )?;
+    let sources: Vec<String> = (0..8).map(|n| format!("fn shade_{n}() {{}}\n")).collect();
+    let mut library = String::new();
+    for (n, source) in sources.iter().enumerate() {
+        library.push_str(&format!(
+            "pub mod part_{n} {{\n{}pub fn answer() -> usize {{ {n} }}\n}}\n",
+            record_items(&[("RECORD", encode_record(source)?)])
+        ));
+    }
+    fs::write(root.path().join("cranpose-macros/src/lib.rs"), library)?;
+    fs::write(
+        root.path().join("src/main.rs"),
+        "fn main() { println!(\"{}\", cranpose_macros::part_3::answer()); }\n",
+    )?;
+    let mut request = Request::new(root.path().join("Cargo.toml"), Host::default().native());
+    request.release = true;
+    request.offline = true;
+    engine::build(&request, &Cancellation::default(), |_| {})?;
+    let manifest = shader_manifest::read_manifest(&manifest_copy)?;
+    let mut found: Vec<_> = manifest.modules.into_iter().map(|m| m.source).collect();
+    found.sort();
+    assert_eq!(found, sources);
     Ok(())
 }
